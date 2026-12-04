@@ -90,7 +90,7 @@ test("maintains the pool cache bound across an eviction, concurrent leases and s
 
 test("migration plans validate a contiguous ordered history", async (t) => {
   const control = await loadMigrationPlan("control");
-  assert.deepEqual(control.map(({ version }) => version), [1, 2, 3]);
+  assert.deepEqual(control.map(({ version }) => version), [1, 2, 3, 4]);
   assert.match(control[0].checksum, /^[\da-f]{64}$/);
   assert.deepEqual((await loadMigrationPlan("tenant")).map(({ version }) => version), [1, 2]);
   const invalid = await mkdtemp(join(tmpdir(), "f02-plan-"));

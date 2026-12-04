@@ -4,7 +4,8 @@ import { databaseRoles, shardReader } from "./database-roles.ts";
 import { failure } from "./errors.ts";
 
 export const workspaceAuthorizationVersion = 3;
-export const schemaVersion = { control: workspaceAuthorizationVersion, tenant: 2 } as const;
+export const authenticationVersion = 4;
+export const schemaVersion = { control: authenticationVersion, tenant: 2 } as const;
 const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 

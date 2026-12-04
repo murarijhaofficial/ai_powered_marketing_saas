@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { createApp } from "../../apps/api/dist/app.js";
+import { newSessionToken, readSessionDigest, sessionCookie } from "../../apps/api/dist/auth-crypto.js";
 import { readDatabaseEndpoint } from "../../packages/config/dist/index.js";
 import {
   AccessMode, createPrimaryConnection, createTenantRouter, databaseError, tenantContextFromAuthorization,
 } from "../../packages/db/dist/index.js";
 import { checkDevelopmentDatabases, initializeDevelopmentShard } from "../../packages/db/dist/development-shard.js";
 import { migrate } from "../../packages/db/dist/migrations.js";
+import { listen } from "../http.mjs";
 
 const requireDb = createRequire(new URL("../../packages/db/package.json", import.meta.url));
 const { Client, Pool } = requireDb("pg");
@@ -248,16 +252,189 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await assert.rejects(runtime.query("select * from control.organization_memberships"), { code: "42501" });
     await assert.rejects(runtime.query("update control.workspace_memberships set role = 'editor'"), { code: "42501" });
 
-    const ledger = (await control.query("delete from control_meta.migration_history where version = 3 returning version, name, checksum")).rows[0];
-    assert.ok(ledger);
+    const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
+    assert.equal(ledger.length, 2);
     try {
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
     } finally {
-      await control.query("insert into control_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
-        [ledger.version, ledger.name, ledger.checksum]);
+      for (const entry of ledger) {
+        await control.query("insert into control_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
+          [entry.version, entry.name, entry.checksum]);
+      }
     }
+  });
+
+  await t.test("F03.2 authenticates on the control primary and enforces session and workspace authorization", async (authTest) => {
+    const origin = "https://app.example.test";
+    const config = { AUTH_ORIGIN: origin, AUTH_RATE_LIMIT_KEY: randomBytes(32).toString("hex") };
+    const base = await listen(authTest, createServer(createApp(main.auth.check, { config, store: main.auth })));
+    const alternate = router();
+    const otherBase = await listen(authTest, createServer(createApp(alternate.auth.check, { config, store: alternate.auth })));
+    const email = "fixture@example.test";
+    const password = "synthetic PostgreSQL test password";
+    const requestIds = new Set();
+    async function request(path, { method = "POST", body, cookie, server = base } = {}) {
+      const headers = { Origin: origin, "X-CSRF-Protection": "1" };
+      if (cookie) headers.Cookie = cookie;
+      if (body) headers["Content-Type"] = "application/json";
+      const response = await fetch(server + "/v1/auth/" + path, { method, headers, body: JSON.stringify(body) });
+      requestIds.add(response.headers.get("x-request-id"));
+      return response;
+    }
+    const login = (cookie, body = { email, password }) => request("login", { body, cookie });
+    const session = (cookie, server) => request("session", { cookie, method: "GET", server });
+    function issuedCookie(response) {
+      assert.equal(response.status, 204);
+      const header = response.headers.get("set-cookie");
+      assert.match(header, /^__Host-session=[A-Za-z0-9_-]{43};/);
+      assert.match(header, /; Path=\//);
+      assert.match(header, /; Expires=/);
+      assert.match(header, /; HttpOnly/);
+      assert.match(header, /; Secure/);
+      assert.match(header, /; SameSite=Lax/);
+      assert.doesNotMatch(header, /; Domain=/i);
+      return header.split(";", 1)[0];
+    }
+
+    assert.equal(await main.auth.check(), true);
+    const runtime = await connect(url(controlDb, roles[1]));
+    for (const table of ["auth_credentials", "auth_sessions", "auth_rate_limits", "auth_audit_events"]) {
+      await assert.rejects(runtime.query(`select * from control.${table}`), { code: "42501" });
+      await assert.rejects(runtime.query(`delete from control.${table}`), { code: "42501" });
+    }
+    const status = await migrate("control", "status", migrationEnv);
+    assert.deepEqual(status.map(({ version, status }) => [version, status]), [[1, "applied"], [2, "applied"], [3, "applied"], [4, "applied"]]);
+    const gate = (await control.query("delete from control_meta.migration_history where version = 4 returning version, name, checksum")).rows[0];
+    try {
+      assert.equal(await main.check(), true);
+      assert.equal(await main.auth.check(), false);
+      assert.equal((await fetch(base + "/health/ready")).status, 503);
+    } finally {
+      await control.query("insert into control_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
+        [gate.version, gate.name, gate.checksum]);
+    }
+
+    const registration = await request("register", { body: { email, password } });
+    const duplicate = await request("register", { body: { email: email.toUpperCase(), password: password + " changed" } });
+    for (const response of [registration, duplicate]) {
+      assert.equal(response.status, 202);
+      assert.equal(response.headers.get("set-cookie"), null);
+      assert.deepEqual(await response.json(), { status: "accepted" });
+    }
+    const credentials = await control.query("select actor_id, password_hash from control.auth_credentials where email = $1", [email]);
+    assert.equal(credentials.rowCount, 1);
+    const { actor_id: actor, password_hash: hash } = credentials.rows[0];
+    assert.match(hash, /^scrypt-v1\$/);
+    assert.ok(!hash.includes(password));
+
+    async function deniedCredentials(response) {
+      assert.equal(response.status, 401);
+      assert.equal(response.headers.get("set-cookie"), null);
+      const { error } = await response.json();
+      assert.deepEqual(error, { code: "INVALID_CREDENTIALS", message: "Invalid email or password.",
+        requestId: response.headers.get("x-request-id") });
+    }
+    await deniedCredentials(await login(null, { email, password: password + " changed" }));
+    await deniedCredentials(await login(null, { email: "unknown@example.test", password }));
+    await control.query("update control.actors set disabled_at = clock_timestamp() where id = $1", [actor]);
+    await deniedCredentials(await login());
+    await control.query("update control.actors set disabled_at = null where id = $1", [actor]);
+
+    const fixed = `${sessionCookie}=${newSessionToken().token}`;
+    const first = issuedCookie(await login(fixed));
+    assert.notEqual(first, fixed);
+    assert.equal((await session(fixed)).status, 401);
+    const current = issuedCookie(await login(first));
+    assert.notEqual(current, first);
+    assert.equal((await session(first, otherBase)).status, 401);
+    assert.deepEqual(await (await session(current, otherBase)).json(), { actorId: actor });
+    const currentDigest = readSessionDigest(current);
+    const persisted = await control.query("select token_digest from control.auth_sessions where actor_id = $1", [actor]);
+    assert.deepEqual(persisted.rows, [{ token_digest: currentDigest }]);
+    assert.ok(!current.includes(currentDigest));
+
+    const target = { organizationId: orgs[2], workspaceId: spaces[2] };
+    const deny = (digest, workspace = target, mode = AccessMode.CONSISTENT_READ) =>
+      assert.rejects(main.transactionForSession(digest, workspace, mode, () => assert.fail("Denied callback ran")),
+        { category: "permission" });
+    await deny(currentDigest);
+    await control.query("insert into control.organization_memberships (organization_id, actor_id, role) values ($1, $2, 'member')",
+      [target.organizationId, actor]);
+    await control.query("insert into control.workspace_memberships (organization_id, workspace_id, actor_id, role) values ($1, $2, $3, 'viewer')",
+      [target.organizationId, target.workspaceId, actor]);
+    await control.query("insert into control.actors (id) values ($1)", [actorId]);
+    await control.query("insert into control.organization_memberships (organization_id, actor_id, role) values ($1, $2, 'owner')",
+      [orgs[0], actorId]);
+    assert.deepEqual(await main.transactionForActor({ actorId, organizationId: orgs[0], workspaceId: spaces[0] },
+      AccessMode.CONSISTENT_READ, get), { committed: true });
+    assert.deepEqual(await main.transactionForSession(currentDigest, target, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
+    await deny(currentDigest, { ...target, workspaceId: spaces[3] });
+    await deny(currentDigest, { organizationId: orgs[0], workspaceId: spaces[0], actorId });
+    await deny(currentDigest, { ...target, actorId, role: "admin" }, AccessMode.WRITE);
+    await control.query("update control.workspace_memberships set revoked_at = clock_timestamp() where actor_id = $1", [actor]);
+    await deny(currentDigest);
+    await control.query("update control.workspace_memberships set revoked_at = null where actor_id = $1", [actor]);
+    await control.query("update control.actors set disabled_at = clock_timestamp() where id = $1", [actor]);
+    assert.equal((await session(current)).status, 401);
+    await deny(currentDigest);
+    await control.query("update control.actors set disabled_at = null where id = $1", [actor]);
+
+    const idle = issuedCookie(await login());
+    const absolute = await control.query(`update control.auth_sessions
+      set absolute_expires_at = clock_timestamp() + interval '2 minutes',
+          expires_at = clock_timestamp() + interval '1 minute'
+      where token_digest = $1 returning absolute_expires_at`, [currentDigest]);
+    const rotation = await Promise.all([
+      request("rotate", { cookie: current }),
+      request("rotate", { cookie: current, server: otherBase }),
+    ]);
+    assert.deepEqual(rotation.map(({ status }) => status).sort(), [204, 401]);
+    const rotated = issuedCookie(rotation.find(({ status }) => status === 204));
+    assert.equal((await session(current)).status, 401);
+    await deny(currentDigest);
+    assert.equal((await session(rotated)).status, 200);
+    const rotatedRow = (await control.query("select expires_at, absolute_expires_at from control.auth_sessions where token_digest = $1",
+      [readSessionDigest(rotated)])).rows[0];
+    assert.deepEqual(rotatedRow, { expires_at: absolute.rows[0].absolute_expires_at, absolute_expires_at: absolute.rows[0].absolute_expires_at });
+    await control.query("update control.auth_sessions set expires_at = clock_timestamp() - interval '1 second' where token_digest = $1",
+      [readSessionDigest(idle)]);
+    assert.equal((await session(idle)).status, 401);
+    assert.equal((await request("rotate", { cookie: idle })).status, 401);
+    await deny(readSessionDigest(idle));
+
+    const other = issuedCookie(await login());
+    const logout = await request("logout", { cookie: rotated });
+    assert.equal(logout.status, 204);
+    assert.match(logout.headers.get("set-cookie"), /^__Host-session=; Path=\/; Expires=/);
+    assert.equal((await session(rotated, otherBase)).status, 401);
+    assert.equal((await session(other, otherBase)).status, 200);
+    const siblingSession = issuedCookie(await login());
+    assert.equal((await request("logout-all", { cookie: other, server: otherBase })).status, 204);
+    assert.equal((await session(other)).status, 401);
+    assert.equal((await session(siblingSession)).status, 401);
+    assert.equal((await request("logout-all", { cookie: other })).status, 401);
+    assert.equal((await control.query("select 1 from control.auth_sessions where actor_id = $1", [actor])).rowCount, 0);
+
+    const audit = (await control.query("select event, actor_id, request_id from control.auth_audit_events")).rows;
+    assert.deepEqual(audit.map(({ event }) => event).sort(), [
+      "registration", "registration", "login_failed", "login_failed", "login_failed",
+      "login", "login", "login", "login", "login", "rotation", "logout", "logout_all",
+    ].sort());
+    for (const record of audit) {
+      assert.ok(requestIds.has(record.request_id));
+      if (record.event === "login_failed") assert.equal(record.actor_id, null);
+      else if (record.event !== "registration") assert.equal(record.actor_id, actor);
+    }
+
+    const accountKey = randomBytes(32).toString("hex");
+    const addressKey = randomBytes(32).toString("hex");
+    const outcomes = [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      outcomes.push(...await Promise.all([main.auth.allowAttempt(addressKey, accountKey), alternate.auth.allowAttempt(addressKey, accountKey)]));
+    }
+    assert.equal(outcomes.filter(Boolean).length, 10);
   });
 
   await t.test("enforces PostgreSQL RLS, workspace keys, non-owner grants, and pool context cleanup", async () => {

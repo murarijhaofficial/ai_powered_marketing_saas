@@ -24,3 +24,11 @@ Application processes use pooled restricted runtime logins. The migration proces
 - **Task** F03
 
 The router's server entry point takes the actor ID supplied by authentication, reads current permissions on the control primary, then binds the authorized workspace to the shard operation. Active organization owners and admins can access that organization's workspaces. Members need an active workspace grant. Viewers can read and editors can read or write. A disabled actor or revoked organization membership denies access, and each new transaction checks again. The control runtime has permission to execute the authorization query. The migrator owns the identity and membership tables.
+
+## D-004 · Store revocable authentication sessions on the control primary
+
+- **Date** 2026-12-04
+- **Status** Accepted
+- **Task** F03.2
+
+Use Node's supported scrypt implementation with per-password salts and PostgreSQL for session state, rate counters and audit events. The browser holds an opaque session token and the control primary stores its digest. Session renewal and revocation serialize on the actor. Workspace operations resolve the authenticated actor and verify current membership within one control-primary query before invoking the existing tenant router. The restricted runtime uses narrowly granted functions owned by the control migrator. The tenant migration stream retains its existing schema. See the [auth security documentation](docs/SECURITY.md#password-authentication-and-sessions).

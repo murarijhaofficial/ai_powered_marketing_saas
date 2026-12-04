@@ -143,6 +143,28 @@ export function readApiEnv(raw: NodeJS.ProcessEnv) {
   return parseEnv(apiEnv, raw);
 }
 
+const authEnv = z.object({
+  NODE_ENV: nodeEnv,
+  AUTH_ORIGIN: z.string(),
+  AUTH_RATE_LIMIT_KEY: z.string().regex(/^[a-f\d]{64}$/i),
+  AUTH_TRUSTED_PROXIES: z.string().transform((value) => value.split(",").map((ip) => ip.trim()))
+    .pipe(z.array(z.string().refine((ip) => isIP(ip) !== 0))).optional(),
+}).superRefine((env, context) => {
+  try {
+    const url = new URL(env.AUTH_ORIGIN);
+    const local = env.NODE_ENV !== "production" && url.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.origin !== env.AUTH_ORIGIN || (url.protocol !== "https:" && !local)) throw new Error();
+  } catch {
+    context.addIssue({ code: "custom", path: ["AUTH_ORIGIN"], message: "Invalid browser origin" });
+  }
+});
+
+export function readAuthEnv(raw: NodeJS.ProcessEnv) {
+  if ([raw.AUTH_ORIGIN, raw.AUTH_RATE_LIMIT_KEY, raw.AUTH_TRUSTED_PROXIES].every((value) => value === undefined)) return;
+  return parseEnv(authEnv, raw);
+}
+
 export function readWorkerEnv(raw: NodeJS.ProcessEnv) {
   rejectMigrationCredentials(raw);
   return parseEnv(workerEnv, raw);

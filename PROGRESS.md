@@ -173,3 +173,21 @@ Updated `packages/db/src/directory.ts`, `index.ts`, `router.ts`, `schema-version
 | `pnpm build` and `pnpm test:smoke` | Passed the workspace build and one Next.js smoke test. |
 
 Next F03 milestone is to connect a maintained authentication library and revocable sessions to the server-side actor identity. F03 remains open for authentication, organization and workspace management, invitations, audit logging, and account recovery. F02's outstanding hosted checks remain tracked in `TASKS.md`.
+
+## 2026-12-04 · F03.2 secure authentication and revocable sessions
+
+Reviewed baseline `c6c5fc9` on `main`. Added control migration `0004_authentication.sql` and a control-primary auth store in `packages/db`. The API adds registration, login, session lookup and rotation, logout and logout-all under `/v1/auth`. The authentication code uses salted scrypt hashes, digest-only session storage, Secure HttpOnly cookies, exact-origin CSRF checks and shared PostgreSQL rate limits. Lifecycle audit events use server request IDs. Session-based workspace transactions resolve the actor and check current permissions in one control-primary query before the existing shard and RLS checks. See [D-004](DECISIONS.md#d-004--store-revocable-authentication-sessions-on-the-control-primary).
+
+Changed `apps/api/`, the API config and error contracts in `packages/config/` and `packages/contracts/`, the control migration, auth store and router in `packages/db/`, and the unit, HTTP and PostgreSQL suites in `tests/`. Updated the API environment template, security and migration docs, `TASKS.md`, `DECISIONS.md` and this log. The dependency pins and tenant migration files retain their existing versions.
+
+| Check | Actual result |
+| --- | --- |
+| `pnpm lint` and `pnpm typecheck` | Passed with Node.js 24.23.0 and pnpm 11.7.0. |
+| `pnpm test` | Passed 14 unit and 7 HTTP integration tests. |
+| `pnpm test:postgres` | Passed 13 entries with zero skips on disposable loopback PostgreSQL 17.12 with two shard databases and a physical streaming standby. Auth coverage included invalid credentials, duplicate registration, expiration, fixation, replay after rotation, concurrent rotation, logout and logout-all across API instances, rate limits, audit records, and denied cross-tenant access and privilege escalation. |
+| `pnpm build` and `pnpm test:smoke` | Workspace build and production Next.js smoke passed. A separate smoke against the built API passed readiness, registration, login, session lookup, logout and replay rejection on disposable PostgreSQL. |
+| Control and tenant offline migration plans | Passed. Control version 4 was added. Versions 1–3 on control and versions 1–2 on tenant retain their checksums. Local tests verified migration apply, repeat apply, the ledger and the auth schema gate. |
+
+The first PostgreSQL run caught a raw timestamp conversion error when issuing the cookie. Returning epoch milliseconds from the auth queries resolved it. Migration writes were limited to the disposable loopback cluster. Hosted F02 checks remain open as recorded in `TASKS.md`.
+
+Next action is to review the local F03.2 commit on `main`, then resume F03 with organization and workspace management. Hosted auth enablement, email verification, MFA and account recovery remain open.

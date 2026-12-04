@@ -1,8 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { DatabaseConnection } from "./connection.ts";
 import { failure } from "./errors.ts";
-import { requireRuntimeSchema, workspaceAuthorizationVersion } from "./schema-version.ts";
-import type { WorkspaceScope } from "./tenant-context.ts";
+import { authenticationVersion, requireRuntimeSchema, workspaceAuthorizationVersion } from "./schema-version.ts";
 
 export interface ShardRoute {
   shard_id: string;
@@ -13,16 +12,23 @@ export interface ShardRoute {
   replica_ref: string | null;
 }
 
+type Access = { workspaceId: string; writable: boolean } & ({ actorId: string } | { sessionDigest: string });
+
 export function createShardDirectory(connection: DatabaseConnection) {
-  return async (organizationId: string, access?: Pick<WorkspaceScope, "actorId" | "workspaceId"> & { writable: boolean }):
-    Promise<ShardRoute> => connection.transaction(true, async (db) => {
+  return async (organizationId: string, access?: Access):
+    Promise<ShardRoute & { actorId: string | undefined }> => connection.transaction(true, async (db) => {
     const version = await requireRuntimeSchema(db, "control");
+    let actorId: string | undefined;
     if (access) {
-      if (version < workspaceAuthorizationVersion) throw failure("schema_version");
-      const result = await db.execute<{ allowed: boolean }>(sql`
-        select control.can_access_workspace(${access.actorId}::uuid, ${organizationId}::uuid,
-          ${access.workspaceId}::uuid, ${access.writable}::boolean) as allowed`);
-      if (result.rows[0]?.allowed !== true) throw failure("permission");
+      const usingSession = "sessionDigest" in access;
+      if (version < (usingSession ? authenticationVersion : workspaceAuthorizationVersion)) throw failure("schema_version");
+      const actor = usingSession ? sql`control.auth_session_actor(${access.sessionDigest})` : sql`${access.actorId}::uuid`;
+      const { rows: [result] } = await db.execute<{ actor_id: string | null; allowed: boolean }>(sql`
+        select actor.id as actor_id, control.can_access_workspace(actor.id, ${organizationId}::uuid,
+          ${access.workspaceId}::uuid, ${access.writable}::boolean) as allowed
+        from (select ${actor} as id) actor`);
+      if (!result?.actor_id || result.allowed !== true) throw failure("permission");
+      actorId = result.actor_id;
     }
     const result = await db.execute<ShardRoute & Record<string, unknown>>(sql`
       select a.shard_id, a.routing_version, a.status, s.lifecycle, s.primary_ref, s.replica_ref
@@ -31,6 +37,6 @@ export function createShardDirectory(connection: DatabaseConnection) {
     const route = result.rows[0];
     if (!route) throw failure("unknown_tenant");
     if (route.status !== "active" || !["active", "draining"].includes(route.lifecycle)) throw failure("unavailable");
-    return route;
+    return { ...route, actorId };
   });
 }

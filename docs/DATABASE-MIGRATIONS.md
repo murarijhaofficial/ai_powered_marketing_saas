@@ -17,6 +17,8 @@ The F02 binary requires schema version 2. Version 2 removes implicit `PUBLIC` pr
 
 F03 adds control migration version 3 for application actors and membership-based workspace authorization. Existing F02 routing accepts control versions 2 and 3, and the new server-side authorization path requires control version 3. The tenant stream remains at version 2. Review and apply control version 3 as a separate release step when enabling the F03 authorization path on a hosted database.
 
+F03.2 adds control version 4 for credentials, sessions, rate limits and authentication audit events. The current router accepts control versions 2 through 4. Actor-based authorization requires at least version 3. Authentication and session-based authorization require version 4. Existing actors and memberships are retained. The tenant stream stays at version 2.
+
 For the initial Neon development shard, run the following from the repository root after building the database package. Use the direct hostname independently confirmed for the development branch. The initializer verifies all four connections and both migrators' ability to create schemas before applying either stream. It registers the shard as provisioning, applies the tenant stream with the same UUID, verifies both runtime schema checks, and activates the registry entry. Rerunning preserves the shard ID and endpoint reference.
 
 ```sh

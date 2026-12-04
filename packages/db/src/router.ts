@@ -3,6 +3,7 @@ import { randomInt } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { readDatabaseEndpoint, readDatabaseTuning, readShardEndpoints } from "@marketing/config";
 import { sql } from "drizzle-orm";
+import { createAuthStore } from "./auth.ts";
 import { createPrimaryConnection, createReplicaConnection } from "./connection.ts";
 import type { DatabaseConnection } from "./connection.ts";
 import { verifyNeonEndpoint } from "./database-roles.ts";
@@ -11,7 +12,7 @@ import { databaseError, failure } from "./errors.ts";
 import { createPoolCache } from "./pool-cache.ts";
 import { createReplicaHealth } from "./replica-health.ts";
 import { requireRuntimeSchema } from "./schema-version.ts";
-import { authorizedScope, canonicalWorkspaceScope, tenantContextFromAuthorization } from "./tenant-context.ts";
+import { authorizedScope, canonicalWorkspaceScope, canonicalWorkspaceTarget, tenantContextFromAuthorization } from "./tenant-context.ts";
 import type { TenantContext, WorkspaceScope } from "./tenant-context.ts";
 import { createWorkspaceSettingsScope } from "./workspace-settings.ts";
 import type { WorkspaceSettings } from "./workspace-settings.ts";
@@ -20,6 +21,7 @@ export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", 
 export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
 const activeTenant = new AsyncLocalStorage<TenantContext>();
 type WorkspaceOperation<T> = (repositories: { settings: WorkspaceSettings }) => Promise<T>;
+type WorkspaceTarget = Omit<WorkspaceScope, "actorId">;
 
 export function createTenantRouter(env: NodeJS.ProcessEnv) {
   const tuning = readDatabaseTuning(env);
@@ -56,7 +58,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
   }
 
   async function runTransaction<T>(
-    target: { context: TenantContext } | { workspace: WorkspaceScope },
+    target: { context: TenantContext } | { workspace: WorkspaceScope } | { workspace: WorkspaceTarget; sessionDigest: string },
     mode: AccessMode,
     run: WorkspaceOperation<T>,
   ): Promise<T> {
@@ -64,11 +66,18 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
       if (closing) throw failure("unavailable");
       if (activeTenant.getStore()) throw failure("cross_shard");
       if (!Object.values(AccessMode).includes(mode)) throw failure("configuration");
-      const scope = "context" in target ? authorizedScope(target.context) : canonicalWorkspaceScope(target.workspace);
+      const scope = "context" in target ? authorizedScope(target.context) : canonicalWorkspaceTarget(target.workspace);
       const writable = mode === AccessMode.WRITE;
-      const access = "workspace" in target ? { actorId: scope.actorId, workspaceId: scope.workspaceId, writable } : undefined;
+      const access = "context" in target ? undefined : {
+        workspaceId: scope.workspaceId,
+        writable,
+        ...("sessionDigest" in target
+          ? { sessionDigest: target.sessionDigest }
+          : { actorId: canonicalWorkspaceScope(target.workspace).actorId }),
+      };
       const route = await retrySafe(() => resolve(scope.organizationId, access));
-      const context = "context" in target ? target.context : tenantContextFromAuthorization(scope);
+      const context = "context" in target ? target.context :
+        tenantContextFromAuthorization({ ...scope, actorId: route.actorId ?? "" });
       let entered = false;
       const onConnection = (connection: DatabaseConnection, replica = false) => connection.transaction(!writable, async (db) => {
         await requireRuntimeSchema(db, "tenant", replica);
@@ -123,12 +132,18 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
   }
 
   return {
+    auth: createAuthStore(directory),
     transaction<T>(context: TenantContext, mode: AccessMode, run: WorkspaceOperation<T>) {
       return runTransaction({ context }, mode, run);
     },
     /** Use the actor ID from server-side authentication. Workspace and organization IDs are checked on the primary. */
     transactionForActor<T>(workspace: WorkspaceScope, mode: AccessMode, run: WorkspaceOperation<T>) {
       return runTransaction({ workspace }, mode, run);
+    },
+    /** Use the digest of the authenticated cookie. Session and membership are resolved on the control primary. */
+    transactionForSession<T>(sessionDigest: string, workspace: WorkspaceTarget, mode: AccessMode, run: WorkspaceOperation<T>) {
+      if (!/^[0-9a-f]{64}$/.test(sessionDigest)) return Promise.reject(failure("permission"));
+      return runTransaction({ workspace, sessionDigest }, mode, run);
     },
     async check() {
       if (closing) return false;

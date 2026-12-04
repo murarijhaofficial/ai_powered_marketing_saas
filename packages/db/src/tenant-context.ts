@@ -18,13 +18,16 @@ function canonicalId(value: unknown): string {
   return value.toLowerCase();
 }
 
-export function canonicalWorkspaceScope(scope: WorkspaceScope): WorkspaceScope {
+export function canonicalWorkspaceTarget(scope: Omit<WorkspaceScope, "actorId">) {
   if (!scope) throw failure("tenant_context");
   return {
-    actorId: canonicalId(scope.actorId),
     organizationId: canonicalId(scope.organizationId),
     workspaceId: canonicalId(scope.workspaceId),
   };
+}
+
+export function canonicalWorkspaceScope(scope: WorkspaceScope): WorkspaceScope {
+  return { ...canonicalWorkspaceTarget(scope), actorId: canonicalId(scope.actorId) };
 }
 
 /** Call only after server-side authentication and authorization of this exact workspace. */

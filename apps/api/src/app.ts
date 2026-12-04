@@ -4,8 +4,10 @@ import type { ApiError, HealthResponse } from "@marketing/contracts";
 import express from "express";
 import type { ErrorRequestHandler, Express } from "express";
 import helmet from "helmet";
+import { createAuthRouter } from "./auth.ts";
+import type { AuthOptions } from "./auth.ts";
 
-export function createApp(checkDatabase: () => Promise<boolean>): Express {
+export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOptions): Express {
   const app = express();
   app.disable("x-powered-by");
   app.disable("etag");
@@ -26,6 +28,11 @@ export function createApp(checkDatabase: () => Promise<boolean>): Express {
     response.status(ready ? 200 : 503)
       .json({ service: "api", status: ready ? "ready" : "unavailable" } satisfies HealthResponse);
   });
+
+  if (auth) {
+    if (auth.config.AUTH_TRUSTED_PROXIES) app.set("trust proxy", auth.config.AUTH_TRUSTED_PROXIES);
+    app.use("/v1/auth", createAuthRouter(auth));
+  }
 
   app.use((_request, response) => {
     const requestId = response.get("X-Request-Id") ?? randomUUID();

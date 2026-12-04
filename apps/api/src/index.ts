@@ -1,17 +1,24 @@
 import { createServer } from "node:http";
-import { readApiEnv, readDatabaseTuning } from "@marketing/config";
-import { createDatabase, createTenantRouter } from "@marketing/db";
+import { readApiEnv, readAuthEnv, readDatabaseTuning } from "@marketing/config";
+import { createControlAuth, createDatabase, createTenantRouter } from "@marketing/db";
 import { createApp } from "./app.ts";
 
 function start() {
   const env = readApiEnv(process.env);
-  const database = process.env.DB_SHARD_ENDPOINT_REFS !== undefined
+  const authConfig = readAuthEnv(process.env);
+  const control = process.env.DB_SHARD_ENDPOINT_REFS !== undefined
     ? createTenantRouter(process.env)
-    : env.DATABASE_URL && createDatabase(env.DATABASE_URL, readDatabaseTuning(process.env));
+    : authConfig ? createControlAuth(process.env) : undefined;
+  const database = control ?? (env.DATABASE_URL && createDatabase(env.DATABASE_URL, readDatabaseTuning(process.env)));
+  const auth = authConfig && control ? { config: authConfig, store: control.auth } : undefined;
   let draining = false;
   const server = createServer(
     { requestTimeout: 15_000, headersTimeout: 10_000 },
-    createApp(async () => !draining && (await database?.check() ?? false) && !draining),
+    createApp(async () => {
+      if (draining) return false;
+      const ready = await (auth ? auth.store.check() : database?.check());
+      return ready === true && !draining;
+    }, auth),
   );
   const host = env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
 
