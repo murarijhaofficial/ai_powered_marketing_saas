@@ -209,3 +209,18 @@ Changed the management routes, input validation, shared HTTP security middleware
 Verification caught UTF-8 BOMs in the new SQL files, outdated migration version assertions and a test using the wrong settings method. These were corrected before the passing run. All migration writes were confined to the disposable loopback cluster. Hosted F02 checks remain open as recorded in `TASKS.md`. There are no open F03.3 local verification blockers.
 
 Next action on `main` is to review the F03.3 local commit, then start **F03.4 invitations and membership onboarding**. Design scoped, expiring invitations and atomic single-use redemption on the control primary, with role limits and audit coverage.
+
+## 2026-12-04 · F03.3 release verification
+
+Reviewed the implementation already committed on `main` at `47fb76b70996d3bdbedf56e96e204a1ff0b93ded` against `628765a`. The checkout and index were clean at the start. Reviewed session and CSRF checks, role and workspace authorization, SQL routine grants, shard routing and RLS, and idempotent reservation and publication. The review found no release-blocking issues. This checkpoint updates `TASKS.md` and `PROGRESS.md`.
+
+| Check | Actual result |
+| --- | --- |
+| Build, lint and typecheck | `pnpm build`, `pnpm lint` and `pnpm typecheck` passed with Node.js 24.23.0 and pnpm 11.7.0. An initial build on the host's Node.js 24.16.0 passed with an engine warning. The rerun used the pinned version. |
+| Unit and HTTP integration | `pnpm test` passed 17 unit and 9 HTTP integration tests with zero skips. |
+| Offline migration plans | The built migration CLI passed for control versions 1–5 and tenant versions 1–3. The four prior control checksums and two prior tenant checksums match `628765a`. |
+| API and web smoke | The built API returned 200 for liveness and 503 for readiness with database configuration absent. Reused the recorded successful built API readiness and tenant operations with PostgreSQL fixtures from the implementation checkpoint. `pnpm test:smoke` passed the production Next.js check. |
+| PostgreSQL | Reused the implementation checkpoint's 14 passing entries with zero skips, including migration apply and repeat apply. Both temporary PostgreSQL logs record clean shutdowns. Neither cluster has a `postmaster.pid` file and no `postgres` or `pg_ctl` process was running. |
+| Repository hygiene | Reviewed the implementation paths and scanned added lines for credential patterns. The local environment files are ignored and the index was empty before staging the handoff. |
+
+Local verification is complete. No database connection or migration write was made during this checkpoint. The next action is **F03.4 invitations and membership onboarding**, starting with scoped, expiring invitations and atomic single-use redemption on the control primary.
