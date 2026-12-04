@@ -90,3 +90,50 @@ Next task is **F03**. Read its backlog entry and wire authenticated membership a
 Created the ignored local file `apps/api/.env` where the API start and development scripts load it. Used the existing F02 variable names and the requested five-connection pool, 5-second connection timeout, 10-second statement timeout, and primary fallback. Left URL fields and shard routing commented pending local database setup. The migration process takes direct URLs separately.
 
 Validated the file with Node's environment parser and the application's configuration readers. `pnpm lint`, `pnpm typecheck`, `pnpm test` (8 unit and 4 HTTP), `pnpm test:postgres` (9 entries, zero skips on disposable PostgreSQL with a local standby), and `pnpm build` passed. The user will create the database and supply the URLs. F03 remains the next implementation task.
+
+## 2026-12-04 · F02 Neon development checkpoint
+
+Verified the four configured logins on the direct host confirmed for the `marketing-saas` development branch in AWS `us-east-2` and its corresponding pooler. All logins returned the expected `current_database()`, `current_user` and session identity over verified TLS.
+
+| Configuration | Connection | Database | Role |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | Pooled | `marketing_control` | `control_runtime` |
+| `DB_SHARD_1_PRIMARY_URL` | Pooled | `marketing_shard_01` | `shard_runtime` |
+| `DB_CONTROL_DIRECT_URL` | Direct | `marketing_control` | `control_migrator` |
+| `DB_TENANT_DIRECT_URL` | Direct | `marketing_shard_01` | `shard_migrator` |
+
+Both runtime roles lack database `CREATE`, temporary table creation, public-schema table creation, administrative privileges and role memberships. PostgreSQL rejected both runtime and both migration roles on the opposite database with SQLSTATE `42501` via direct verification. The pooler attempts against the opposite database did not return a PostgreSQL SQLSTATE. The confirmed PostgreSQL `CONNECT` ACLs deny the opposite database. The `shard_reader` catalog checks showed access limited to the tenant database, with neither DDL rights nor administrative privileges. A reader login was verified locally. Neon pooler probes confirmed that the tenant settings disappear after a transaction ends. Both local environment files match the active Git ignore rule and are absent from the index.
+
+### Implementation and changed files
+
+- `packages/db/src/database-roles.ts`, `schema-version.ts`, `router.ts`, `migrations.ts`, `migrate-cli.ts` and `development-shard.ts` validate the restricted Neon mappings, preserve the legacy local roles and version 1 checksums, and add development verification and idempotent shard initialization. The initializer checks both migration grants before applying either stream, stores `DB_SHARD_1_PRIMARY_URL` as an endpoint reference, and activates the shard after both runtime schema checks pass.
+- `packages/db/migrations/control/0002_default_privileges.sql` and `packages/db/migrations/tenant/0002_reader_privileges.sql` add default privilege restrictions and read-only shard grants. The version 2 runtime checks enforce the expected tenant table ownership and FORCE RLS.
+- `packages/config/src/index.ts`, `.gitignore`, `.env.example` and `.env.migrations.example` separate API and worker runtime credentials from the migration process. The ignored local `apps/api/.env` contains runtime settings. The ignored local `.env.migrations` contains direct migration settings.
+- `tests/unit/database.test.mjs`, `tests/unit/env.test.mjs` and `tests/postgres/database.test.mjs` cover endpoint mapping and credential redaction, blocked and repeatable bootstrap, least-privilege grants, reader behavior, and timeout and shutdown behavior with synthetic data. Updated `docs/NEON-SETUP.md`, `docs/DATABASE-MIGRATIONS.md`, `docs/DATABASE-ARCHITECTURE.md`, `docs/DATABASE-SECURITY.md`, `TASKS.md` and this log. Dependencies and the tracked lockfile were unchanged.
+
+### Verification
+
+| Check | Actual result |
+| --- | --- |
+| `pnpm lint` and `pnpm typecheck` | Passed. |
+| `pnpm test` | Passed 10 unit and 4 HTTP integration tests. |
+| `pnpm test:postgres` | Passed 11 entries with zero skips on disposable PostgreSQL 17.12, including two shard databases on one local primary and a physical streaming standby. |
+| `pnpm db:migrate plan control` and `pnpm db:migrate plan tenant` | Both plans passed. Local integration verified apply, repeated initialization, ledger checks, rollback and shard identity. |
+| Neon `verify-development` and both migration status checks | Four identities verified. Both migration versions are pending on each stream. Both migrators lack database-level `CREATE`. |
+| `pnpm build` and `pnpm test:smoke` | Passed the workspace build and one production Next.js smoke test. |
+
+The local PostgreSQL suite verified that the runtime roles cannot create schemas, persistent tables or temporary tables, assume the migrator roles, own protected tables or bypass FORCE RLS. It verified missing-context denial, cross-tenant SELECT, INSERT, UPDATE and DELETE isolation, tenant-aware foreign keys, cleanup on pool reuse and the reader's write denial. It also verified primary writes, consistent primary reads, eventual primary fallback, real local standby reads, transaction pinning, statement timeout, graceful pool shutdown, rejection of unknown tenants and a controlled cutover. The first PostgreSQL rerun exposed an incorrect local fixture login and a stale endpoint reference key in the test fixture. A fresh disposable cluster and the corrected fixture passed. The pnpm commands used Node.js 24.23.0 and pnpm 11.7.0 with the installed dependencies after pnpm's automatic dependency refresh requested a module directory purge.
+
+### Blocker and exact next task
+
+The Neon database owner must resolve [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create) by granting `CREATE` on `marketing_control` to `control_migrator` and on `marketing_shard_01` to `shard_migrator`. No Neon migrations or writes were performed. Once the grants are in place, rerun `verify-development`, run `initialize-development` twice to verify idempotence, confirm both ledgers are applied, and verify the live protected-table grants, tenant resolution, RLS and reader access with disposable synthetic data. This remains F02.
+
+Neon read-replica testing and testing against independently hosted shard primaries remain unverified. The Neon development branch has one compute and no replica. The local suite verifies two databases on one primary and a real local standby. F03 has not started.
+
+## 2026-12-04 · Shared development workflow
+
+Updated `AGENTS.md`, `PROJECT.md`, `TASKS.md` and `PROGRESS.md`, and added `BLOCKERS.md` and `DECISIONS.md`. Codex and ChatGPT now have repository instructions for handing off a task against a named branch and commit. [D-001](DECISIONS.md#d-001--github-is-the-shared-development-record) records the workflow decision.
+
+Verified the handoff links, required blocker fields, open F02 status, and Git ignore and tracking rules for both local environment files. `pnpm lint`, `pnpm typecheck`, `pnpm test` (10 unit and 4 HTTP integration tests), and `pnpm build` passed. The previous checkpoint remains the source for PostgreSQL and Neon verification.
+
+Next action is F02 after the Neon database owner resolves [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create). Resume with the grant verification before applying either migration stream.

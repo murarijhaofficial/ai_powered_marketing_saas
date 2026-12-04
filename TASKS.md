@@ -1,6 +1,6 @@
 # Sequential implementation backlog
 - [x] F01 Bootstrap pnpm workspace, Next.js web, Express API, worker skeleton, strict TS, env validation, lint/test/build, CI, health endpoints. No feature integrations. Verify clean install and all checks.
-- [x] F02 Database foundation, control-plane directory, shard and access-mode routing, tenant context and RLS, migrations, resilience, tests and database runbooks (F02.1–F02.9). Verified against local PostgreSQL 17.12 with two shard databases and a streaming standby. Hosted CI and live Neon validation are separate release checks. See PROGRESS.md.
+- [ ] F02 Database foundation, control-plane directory, shard and access-mode routing, tenant context and RLS, migrations, resilience, tests and database runbooks (F02.1–F02.9). Local PostgreSQL verification and all four Neon development logins passed. Both Neon migration streams, first-shard initialization and migration-dependent security checks await [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create).
 - [ ] F03 Authentication, organizations, workspaces, invitations, RBAC, audit, isolation and recovery tests.
 - [ ] F04 App shell, responsive navigation, workspace switcher, accessible forms and error states; no fake metrics.
 - [ ] F05 Durable jobs/outbox, webhook ingress, dedupe, retries, dead-letter and worker recovery tests.

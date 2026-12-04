@@ -6,3 +6,16 @@ Organizations, workspaces, memberships, roles, audit; Meta Facebook/Instagram co
 
 ## Definition of done
 A feature is complete only with authorization, validation, migrations, error handling, tests, accessibility, documentation and actual verified behavior. Live provider approval and deployment are separate release gates. See TASKS.md.
+
+## Shared development
+
+Codex and ChatGPT use the GitHub repository as the shared record. Codex works and verifies changes in the checkout. ChatGPT reviews the proposed plan, diff or verification evidence tied to a branch and commit. A maintainer can share the six handoff files from that revision if ChatGPT cannot read it directly.
+
+| File | Purpose |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Workflow, verification and secret-handling rules |
+| [PROJECT.md](PROJECT.md) | Product scope and definition of done |
+| [TASKS.md](TASKS.md) | Ordered backlog and verified completion status |
+| [PROGRESS.md](PROGRESS.md) | Dated checkpoints, actual check results and next action |
+| [BLOCKERS.md](BLOCKERS.md) | Infrastructure failures, external actions and closure evidence |
+| [DECISIONS.md](DECISIONS.md) | Durable implementation and workflow decisions |
