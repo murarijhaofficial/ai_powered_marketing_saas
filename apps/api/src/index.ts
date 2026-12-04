@@ -6,19 +6,19 @@ import { createApp } from "./app.ts";
 function start() {
   const env = readApiEnv(process.env);
   const authConfig = readAuthEnv(process.env);
-  const control = process.env.DB_SHARD_ENDPOINT_REFS !== undefined
-    ? createTenantRouter(process.env)
-    : authConfig ? createControlAuth(process.env) : undefined;
+  const tenants = process.env.DB_SHARD_ENDPOINT_REFS !== undefined ? createTenantRouter(process.env) : undefined;
+  const control = tenants ?? (authConfig ? createControlAuth(process.env) : undefined);
   const database = control ?? (env.DATABASE_URL && createDatabase(env.DATABASE_URL, readDatabaseTuning(process.env)));
   const auth = authConfig && control ? { config: authConfig, store: control.auth } : undefined;
+  const management = auth && tenants?.management;
   let draining = false;
   const server = createServer(
     { requestTimeout: 15_000, headersTimeout: 10_000 },
     createApp(async () => {
       if (draining) return false;
-      const ready = await (auth ? auth.store.check() : database?.check());
+      const ready = await (management ? management.check() : auth ? auth.store.check() : database?.check());
       return ready === true && !draining;
-    }, auth),
+    }, auth, management),
   );
   const host = env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
 

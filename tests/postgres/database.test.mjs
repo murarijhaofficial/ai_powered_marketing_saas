@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { createApp } from "../../apps/api/dist/app.js";
 import { newSessionToken, readSessionDigest, sessionCookie } from "../../apps/api/dist/auth-crypto.js";
 import { readDatabaseEndpoint } from "../../packages/config/dist/index.js";
@@ -253,8 +256,8 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await assert.rejects(runtime.query("update control.workspace_memberships set role = 'editor'"), { code: "42501" });
 
     const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
-    assert.equal(ledger.length, 2);
     try {
+      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5]);
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
@@ -305,15 +308,18 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
       await assert.rejects(runtime.query(`delete from control.${table}`), { code: "42501" });
     }
     const status = await migrate("control", "status", migrationEnv);
-    assert.deepEqual(status.map(({ version, status }) => [version, status]), [[1, "applied"], [2, "applied"], [3, "applied"], [4, "applied"]]);
-    const gate = (await control.query("delete from control_meta.migration_history where version = 4 returning version, name, checksum")).rows[0];
+    assert.deepEqual(status.map(({ version, status }) => [version, status]),
+      [1, 2, 3, 4, 5].map((version) => [version, "applied"]));
+    const gate = (await control.query("delete from control_meta.migration_history where version >= 4 returning version, name, checksum")).rows;
     try {
       assert.equal(await main.check(), true);
       assert.equal(await main.auth.check(), false);
       assert.equal((await fetch(base + "/health/ready")).status, 503);
     } finally {
-      await control.query("insert into control_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
-        [gate.version, gate.name, gate.checksum]);
+      for (const entry of gate) {
+        await control.query("insert into control_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
+          [entry.version, entry.name, entry.checksum]);
+      }
     }
 
     const registration = await request("register", { body: { email, password } });
@@ -435,6 +441,205 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
       outcomes.push(...await Promise.all([main.auth.allowAttempt(addressKey, accountKey), alternate.auth.allowAttempt(addressKey, accountKey)]));
     }
     assert.equal(outcomes.filter(Boolean).length, 10);
+  });
+
+  await t.test("F03.3 provisions tenants once, isolates them and recovers from database failures", async (managementTest) => {
+    const config = { AUTH_ORIGIN: "https://app.example.test", AUTH_RATE_LIMIT_KEY: "ab".repeat(32) };
+    // A deliberately mismapped endpoint has a healthy database with the wrong shard identity.
+    const options = { DB_POOL_MAX: "5", [primaryRef[0]]: url(shardB, roles[3]) };
+    const first = router(options);
+    const second = router(options);
+    const base = await listen(managementTest, createServer(createApp(first.management.check, { config, store: first.auth }, first.management)));
+    const portProbe = createServer().listen(0, "127.0.0.1");
+    await once(portProbe, "listening");
+    const { port } = portProbe.address();
+    await new Promise((resolve) => portProbe.close(resolve));
+    const processBase = "http://127.0.0.1:" + port;
+    const api = spawn(process.execPath, [fileURLToPath(new URL("../../apps/api/dist/index.js", import.meta.url))], {
+      env: { ...process.env, ...env, ...options, ...config, PORT: String(port) }, stdio: "ignore",
+    });
+    const stopped = once(api, "close");
+    managementTest.after(async () => {
+      api.kill();
+      await stopped;
+    });
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if ((await fetch(processBase + "/health/live").catch(() => null))?.ok) break;
+      await setTimeout(100);
+    }
+    assert.equal((await fetch(processBase + "/health/ready")).status, 200);
+    const servers = [base, processBase];
+    async function newActorSession() {
+      const { rows: [{ id }] } = await control.query("insert into control.actors default values returning id");
+      const session = newSessionToken();
+      await control.query("insert into control.auth_sessions values ($1, $2, now() + interval '10 minutes', now() + interval '1 hour')",
+        [session.digest, id]);
+      return { id, ...session };
+    }
+    const [owner, other, viewer] = [await newActorSession(), await newActorSession(), await newActorSession()];
+    const organizations = "/v1/organizations";
+    async function call(path, { actor = owner, method = "GET", body, key, server = 0 } = {}) {
+      const headers = { Cookie: `${sessionCookie}=${actor.token}`, Origin: config.AUTH_ORIGIN, "X-CSRF-Protection": "1" };
+      if (body) headers["Content-Type"] = "application/json";
+      if (key) headers["Idempotency-Key"] = key;
+      const response = await fetch(servers[server] + path, { method, headers, body: body && JSON.stringify(body) });
+      return { status: response.status, body: response.status === 204 ? null : await response.json(),
+        requestId: response.headers.get("X-Request-Id") };
+    }
+    const create = (path, key, name, extras) => call(path, { method: "POST", body: { name }, key, ...extras });
+    const rename = (path, name, actor) => call(path, { method: "PATCH", body: { name }, actor });
+    const setRole = (orgPath, id, role, actor, server) => call(orgPath + "/memberships/" + id,
+      { method: "PATCH", body: { role }, actor, server });
+
+    // Verify the other shard is skipped even though its endpoint responds.
+    await control.query("update control.shards set lifecycle = 'draining' where id = $1", [shardIds[1]]);
+    try {
+      assert.equal((await create(organizations, randomUUID(), "No healthy active shard")).status, 503);
+    } finally {
+      await control.query("update control.shards set lifecycle = 'active' where id = $1", [shardIds[1]]);
+    }
+
+    const orgKey = randomUUID();
+    // A control-side owner write failure must roll back the organization and its routing reservation.
+    await control.query(`create function control.fail_fixture_owner() returns trigger language plpgsql as $$
+      begin raise sqlstate '08006' using message = 'simulated control failure'; end $$;
+      create trigger fixture_owner_failure before insert on control.organization_memberships
+      for each row execute function control.fail_fixture_owner()`);
+    try {
+      assert.equal((await create(organizations, orgKey, "Agency")).status, 503);
+      assert.equal((await control.query("select id from control.organizations where creation_key = $1", [orgKey])).rowCount, 0);
+    } finally {
+      await control.query("drop trigger fixture_owner_failure on control.organization_memberships; drop function control.fail_fixture_owner()");
+    }
+
+    // A shard write failure leaves a durable, hidden reservation and its owner on the control primary.
+    await ownerB.query(`create function tenant.fail_fixture_route() returns trigger language plpgsql as $$
+      begin raise sqlstate '08006' using message = 'simulated shard failure'; end $$;
+      create trigger fixture_route_failure before insert on tenant.organization_routes
+      for each row execute function tenant.fail_fixture_route()`);
+    let org;
+    try {
+      const failed = await create(organizations, orgKey, "Agency");
+      assert.equal(failed.status, 503);
+      assert.equal(failed.body.error.code, "PROVISIONING_UNAVAILABLE");
+      const { rows: [entry] } = await control.query(`select o.id, o.provisioning_state, m.role, a.status, a.shard_id
+        from control.organizations o join control.organization_memberships m on m.organization_id = o.id
+        join control.organization_shards a on a.organization_id = o.id where o.creation_key = $1`, [orgKey]);
+      org = entry.id;
+      assert.deepEqual(entry, { id: org, provisioning_state: "failed", role: "owner", status: "paused", shard_id: shardIds[1] });
+      assert.equal((await ownerB.query("select 1 from tenant.organization_routes where organization_id = $1", [org])).rowCount, 0);
+      assert.equal((await call(organizations + "/" + org)).status, 404);
+      assert.deepEqual((await call(organizations)).body, { items: [], nextCursor: null });
+    } finally {
+      await ownerB.query("drop trigger fixture_route_failure on tenant.organization_routes; drop function tenant.fail_fixture_route()");
+    }
+    const duplicates = await Promise.all([0, 1].map((server) => create(organizations, orgKey, "Agency", { server })));
+    for (const result of duplicates) {
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      assert.deepEqual(result.body, { id: org, name: "Agency", role: "owner" });
+    }
+    const orgPath = organizations + "/" + org;
+    const workspaces = orgPath + "/workspaces";
+    assert.equal((await create(organizations, orgKey, "Different")).body.error.code, "IDEMPOTENCY_CONFLICT");
+    assert.equal((await call(orgPath, { actor: other })).status, 404);
+    assert.equal((await rename(orgPath, "Other", other)).status, 404);
+    assert.deepEqual((await rename(orgPath, "Renamed Agency")).body, { id: org, name: "Renamed Agency", role: "owner" });
+    assert.equal((await create(organizations, orgKey, "Agency")).body.name, "Renamed Agency");
+    assert.deepEqual((await ownerB.query("select routing_version, enabled from tenant.organization_routes where organization_id = $1", [org])).rows,
+      [{ routing_version: 2, enabled: true }]);
+
+    // Interrupt publication after the shard commits. Existing tenant entry points must reject the pending workspace.
+    const workspaceKey = randomUUID();
+    await control.query(`create function control.fail_fixture_publish() returns trigger language plpgsql as $$
+      begin raise sqlstate '08006' using message = 'simulated publish failure'; end $$;
+      create trigger fixture_publish_failure before update of provisioning_state on control.workspaces
+      for each row when (new.provisioning_state = 'ready') execute function control.fail_fixture_publish()`);
+    let workspace;
+    try {
+      assert.equal((await create(workspaces, workspaceKey, "Studio")).status, 503);
+      const { rows: [entry] } = await control.query("select id, provisioning_state from control.workspaces where creation_key = $1", [workspaceKey]);
+      assert.equal(entry.provisioning_state, "pending");
+      workspace = entry.id;
+      const workspacePath = workspaces + "/" + workspace;
+      assert.equal((await call(workspacePath)).status, 404);
+      assert.equal((await call(workspacePath + "/switch", { method: "POST" })).status, 404);
+      assert.deepEqual((await call(workspaces)).body, { items: [], nextCursor: null });
+      const scope = { organizationId: org, workspaceId: workspace };
+      await assert.rejects(first.transactionForSession(owner.digest, scope, AccessMode.CONSISTENT_READ, get), { category: "permission" });
+      await assert.rejects(first.transaction(context(org, workspace), AccessMode.CONSISTENT_READ, get), { category: "permission" });
+      const shard = await connect(url(shardB, roles[3]));
+      await shard.query("BEGIN");
+      try {
+        await shard.query("select set_config('app.organization_id', $1, true), set_config('app.workspace_id', $2, true)", [org, workspace]);
+        assert.equal((await shard.query("select id from tenant.workspaces")).rows[0]?.id, workspace);
+      } finally {
+        await shard.query("ROLLBACK");
+      }
+    } finally {
+      await control.query("drop trigger fixture_publish_failure on control.workspaces; drop function control.fail_fixture_publish()");
+    }
+    const workspaceDuplicates = await Promise.all([0, 1].map((server) => create(workspaces, workspaceKey, "Studio", { server })));
+    assert.deepEqual(workspaceDuplicates.map(({ status, body }) => ({ status, body })),
+      [0, 1].map(() => ({ status: 201, body: { id: workspace, organizationId: org, name: "Studio" } })));
+    assert.equal((await create(workspaces, workspaceKey, "Different")).body.error.code, "IDEMPOTENCY_CONFLICT");
+    const sibling = (await create(workspaces, randomUUID(), "Sibling")).body.id;
+    const workspacePath = workspaces + "/" + workspace;
+    const siblingPath = workspaces + "/" + sibling;
+    const scope = { organizationId: org, workspaceId: workspace };
+    await control.query("insert into control.organization_memberships (organization_id, actor_id, role) values ($1,$2,'admin'), ($1,$3,'member')",
+      [org, other.id, viewer.id]);
+    await control.query("insert into control.workspace_memberships (organization_id, workspace_id, actor_id, role) values ($1,$2,$3,'viewer')",
+      [org, workspace, viewer.id]);
+    const outsiderKey = randomUUID();
+    const outsiderDuplicates = await Promise.all([0, 1].map((server) => create(organizations, outsiderKey, "Unrelated", { actor: other, server })));
+    assert.deepEqual(outsiderDuplicates.map(({ status }) => status), [201, 201]);
+    assert.deepEqual(outsiderDuplicates[0].body, outsiderDuplicates[1].body);
+    const outsider = outsiderDuplicates[0].body.id;
+    assert.equal((await call(organizations + "/" + outsider)).status, 404);
+    assert.equal((await call(organizations + "/" + outsider + "/workspaces/" + workspace, { actor: other })).status, 404);
+    assert.equal((await call(siblingPath, { actor: viewer })).status, 404);
+    assert.equal((await call(workspaces, { actor: viewer })).body.items.length, 1);
+    assert.equal((await create(workspaces, randomUUID(), "Unauthorized", { actor: viewer })).status, 403);
+    assert.equal((await rename(workspacePath, "Unauthorized", viewer)).status, 403);
+    assert.equal((await rename(workspacePath, "Renamed Studio", other)).status, 200);
+    assert.equal((await call(workspacePath + "/switch", { method: "POST", actor: viewer })).status, 200);
+    assert.equal((await call("/v1/workspace-context", { actor: viewer, server: 1 })).body.workspace.id, workspace);
+    assert.equal((await call("/v1/workspace-context")).body.workspace, null);
+    await first.transactionForSession(owner.digest, scope, AccessMode.WRITE, ({ settings }) => settings.replace({ marker: true }));
+    assert.deepEqual(await second.transactionForSession(viewer.digest, scope, AccessMode.CONSISTENT_READ, get), { marker: true });
+    await assert.rejects(first.transactionForSession(viewer.digest, scope, AccessMode.WRITE, get), { category: "permission" });
+    await assert.rejects(first.transactionForSession(viewer.digest, { ...scope, workspaceId: sibling }, AccessMode.CONSISTENT_READ, get),
+      { category: "permission" });
+
+    assert.equal((await setRole(orgPath, other.id, "owner", other)).status, 403);
+    assert.equal((await setRole(orgPath, owner.id, null, owner)).body.error.code, "LAST_OWNER");
+    await assert.rejects(control.query("delete from control.organization_memberships where organization_id = $1 and actor_id = $2", [org, owner.id]),
+      { code: "P0305" });
+    assert.equal((await setRole(orgPath, viewer.id, null, owner)).status, 204);
+    assert.equal((await call("/v1/workspace-context", { actor: viewer })).body.workspace, null);
+    assert.equal((await call(workspacePath + "/switch", { method: "POST", actor: viewer })).status, 404);
+    assert.equal((await setRole(orgPath, other.id, "owner", owner)).status, 204);
+    const demotions = await Promise.all([
+      setRole(orgPath, owner.id, "member", owner, 0),
+      setRole(orgPath, other.id, "member", other, 1),
+    ]);
+    assert.deepEqual(demotions.map(({ status }) => status).sort(), [204, 409]);
+    assert.equal((await control.query(`select 1 from control.organization_memberships
+      where organization_id = $1 and role = 'owner' and revoked_at is null`, [org])).rowCount, 1);
+    const audits = (await control.query(`select event, count(*)::int as count from control.tenant_audit_events
+      where organization_id = $1 group by event`, [org])).rows;
+    assert.deepEqual(Object.fromEntries(audits.map(({ event, count }) => [event, count])), {
+      organization_reserved: 1, provision_failed: 1, provision_ready: 3, workspace_reserved: 2,
+      organization_updated: 1, workspace_updated: 1, workspace_switched: 1, membership_updated: 3,
+    });
+    const controlRuntime = await connect(url(controlDb, roles[1]));
+    for (const table of ["organizations", "workspaces", "tenant_audit_events"]) {
+      await assert.rejects(controlRuntime.query(`select * from control.${table}`), { code: "42501" });
+    }
+    const reader = await connect(url(shardB, "shard_reader"));
+    await assert.rejects(reader.query("select tenant.provision_scope($1, $2, null, 2)", [shardIds[1], org]), { code: "42501" });
+    await control.query("delete from control.auth_sessions where token_digest = $1", [viewer.digest]);
+    assert.equal((await call(orgPath, { actor: viewer })).status, 401);
   });
 
   await t.test("enforces PostgreSQL RLS, workspace keys, non-owner grants, and pool context cleanup", async () => {
@@ -595,9 +800,9 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   });
 
   await t.test("fails closed on schema and route version mismatch and enforces the controlled cutover", async () => {
-    await ownerA.query("update tenant_meta.migration_history set version = 3 where version = 2");
+    await ownerA.query("update tenant_meta.migration_history set version = 4 where version = 3");
     await assert.rejects(main.transaction(a, AccessMode.CONSISTENT_READ, get), { category: "schema_version" });
-    await ownerA.query("update tenant_meta.migration_history set version = 2 where version = 3");
+    await ownerA.query("update tenant_meta.migration_history set version = 3 where version = 4");
     await ownerA.query("alter table tenant.workspace_settings no force row level security");
     try {
       await assert.rejects(main.transaction(a, AccessMode.CONSISTENT_READ, get), { category: "permission" });

@@ -5,7 +5,8 @@ export type HealthResponse =
 export interface ApiError {
   error: {
     code: "NOT_FOUND" | "INTERNAL_ERROR" | "INVALID_REQUEST" | "INVALID_CREDENTIALS" |
-      "UNAUTHENTICATED" | "CSRF_REJECTED" | "RATE_LIMITED";
+      "UNAUTHENTICATED" | "CSRF_REJECTED" | "RATE_LIMITED" | "FORBIDDEN" | "IDEMPOTENCY_CONFLICT" |
+      "LAST_OWNER" | "PROVISIONING_UNAVAILABLE" | "SERVICE_UNAVAILABLE";
     message: string;
     requestId: string;
   };

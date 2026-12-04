@@ -6,8 +6,10 @@ import type { ErrorRequestHandler, Express } from "express";
 import helmet from "helmet";
 import { createAuthRouter } from "./auth.ts";
 import type { AuthOptions } from "./auth.ts";
+import { createTenantManagementRouter } from "./tenant-management.ts";
+import type { TenantManagement } from "@marketing/db";
 
-export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOptions): Express {
+export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOptions, management?: TenantManagement): Express {
   const app = express();
   app.disable("x-powered-by");
   app.disable("etag");
@@ -32,6 +34,7 @@ export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOpti
   if (auth) {
     if (auth.config.AUTH_TRUSTED_PROXIES) app.set("trust proxy", auth.config.AUTH_TRUSTED_PROXIES);
     app.use("/v1/auth", createAuthRouter(auth));
+    if (management) app.use("/v1", createTenantManagementRouter(auth.config.AUTH_ORIGIN, management));
   }
 
   app.use((_request, response) => {

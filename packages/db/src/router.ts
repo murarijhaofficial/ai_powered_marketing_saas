@@ -12,6 +12,7 @@ import { databaseError, failure } from "./errors.ts";
 import { createPoolCache } from "./pool-cache.ts";
 import { createReplicaHealth } from "./replica-health.ts";
 import { requireRuntimeSchema } from "./schema-version.ts";
+import { createTenantManagement } from "./tenant-management.ts";
 import { authorizedScope, canonicalWorkspaceScope, canonicalWorkspaceTarget, tenantContextFromAuthorization } from "./tenant-context.ts";
 import type { TenantContext, WorkspaceScope } from "./tenant-context.ts";
 import { createWorkspaceSettingsScope } from "./workspace-settings.ts";
@@ -75,7 +76,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
           ? { sessionDigest: target.sessionDigest }
           : { actorId: canonicalWorkspaceScope(target.workspace).actorId }),
       };
-      const route = await retrySafe(() => resolve(scope.organizationId, access));
+      const route = await retrySafe(() => resolve(scope.organizationId, access, scope.workspaceId));
       const context = "context" in target ? target.context :
         tenantContextFromAuthorization({ ...scope, actorId: route.actorId ?? "" });
       let entered = false;
@@ -133,6 +134,8 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
 
   return {
     auth: createAuthStore(directory),
+    management: createTenantManagement(directory, (ref, run) => useEndpoint(ref, "primary", run),
+      (sessionDigest, workspace) => runTransaction({ workspace, sessionDigest }, AccessMode.CONSISTENT_READ, async () => {})),
     transaction<T>(context: TenantContext, mode: AccessMode, run: WorkspaceOperation<T>) {
       return runTransaction({ context }, mode, run);
     },

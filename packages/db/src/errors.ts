@@ -1,6 +1,12 @@
 export type DatabaseErrorCategory = "connection" | "timeout" | "conflict" | "constraint" | "permission" |
   "read_only" | "tenant_context" | "unknown_tenant" | "stale_route" | "schema_version" |
-  "configuration" | "unavailable" | "cross_shard" | "unexpected";
+  "configuration" | "unavailable" | "cross_shard" | "unexpected" | "unauthenticated" | "not_found" |
+  "forbidden" | "idempotency_conflict" | "last_owner" | "provisioning_unavailable";
+
+const managementErrors: Readonly<Record<string, DatabaseErrorCategory>> = {
+  P0301: "unauthenticated", P0302: "not_found", P0303: "forbidden",
+  P0304: "idempotency_conflict", P0305: "last_owner", P0306: "provisioning_unavailable",
+};
 
 export class DatabaseFailure extends Error {
   readonly category: DatabaseErrorCategory;
@@ -23,6 +29,7 @@ export function databaseError(error: unknown): DatabaseFailure {
     if (candidate instanceof DatabaseFailure) return candidate;
     const code = "code" in candidate ? candidate.code : undefined;
     if (typeof code === "string") {
+      if (Object.hasOwn(managementErrors, code)) return failure(managementErrors[code]!);
       if (code === "25006") return failure("read_only");
       if (code === "42501" || code.startsWith("28")) return failure("permission");
       if (code.startsWith("23")) return failure("constraint");

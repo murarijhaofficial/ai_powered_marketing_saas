@@ -191,3 +191,21 @@ Changed `apps/api/`, the API config and error contracts in `packages/config/` an
 The first PostgreSQL run caught a raw timestamp conversion error when issuing the cookie. Returning epoch milliseconds from the auth queries resolved it. Migration writes were limited to the disposable loopback cluster. Hosted F02 checks remain open as recorded in `TASKS.md`.
 
 Next action is to review the local F03.2 commit on `main`, then resume F03 with organization and workspace management. Hosted auth enablement, email verification, MFA and account recovery remain open.
+
+## 2026-12-04 · F03.3 organization and workspace management
+
+Reviewed `628765a` on `main`. Added organization and workspace creation, listing, retrieval and renaming, session-scoped workspace switching, and owner-only role changes and membership revocation. Control version 5 reserves the organization, owner, paused route and audit event atomically. Tenant version 3 applies the reserved scope idempotently on the assigned primary. The control primary publishes the resource after the shard commit and keeps pending and failed reservations hidden. Retries use the original actor and idempotency key. Shard selection uses active directory entries and checks the target primary's identity and schema. [D-005](DECISIONS.md#d-005--publish-tenant-reservations-after-the-shard-commits)
+
+Changed the management routes, input validation, shared HTTP security middleware and application wiring in `apps/api/src/`. Updated database management, routing and version gates in `packages/db/src/` and error codes in `packages/contracts/src/index.ts`. Added `0005_tenant_management.sql` and `0003_tenant_provisioning.sql`. Updated the unit, HTTP and PostgreSQL suites, the migration and security documentation, and the task and decision records. Dependencies and the lockfile retain their existing versions.
+
+| Check | Actual result |
+| --- | --- |
+| `pnpm lint` and `pnpm typecheck` | Passed with Node.js 24.23.0 and pnpm 11.7.0. |
+| `pnpm test` | Passed 17 unit and 9 HTTP integration tests. |
+| `pnpm test:postgres` | Passed all 14 entries with zero skips on disposable loopback PostgreSQL 17.12 with separate control and two shard databases and a physical streaming standby. Verified concurrent duplicate creates across API processes, wrong-shard and draining-shard rejection, atomic reservation rollback, shard write failure, a shard commit followed by a control publication failure, safe replay, membership revocation, cross-tenant and sibling-workspace isolation, RLS, last-owner protection and audit records. The built API process passed readiness and served tenant operations against these fixtures. |
+| `pnpm db:migrate plan control` and `pnpm db:migrate plan tenant` | Passed offline. Existing control versions 1–4 and tenant versions 1–2 match the checksums at `628765a`. The PostgreSQL suite verified local apply and repeat apply. |
+| `pnpm build` and `pnpm test:smoke` | Workspace build and production Next.js smoke passed. |
+
+Verification caught UTF-8 BOMs in the new SQL files, outdated migration version assertions and a test using the wrong settings method. These were corrected before the passing run. All migration writes were confined to the disposable loopback cluster. Hosted F02 checks remain open as recorded in `TASKS.md`. There are no open F03.3 local verification blockers.
+
+Next action on `main` is to review the F03.3 local commit, then start **F03.4 invitations and membership onboarding**. Design scoped, expiring invitations and atomic single-use redemption on the control primary, with role limits and audit coverage.

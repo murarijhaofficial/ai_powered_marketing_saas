@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { DatabaseConnection } from "./connection.ts";
 import { failure } from "./errors.ts";
-import { authenticationVersion, requireRuntimeSchema, workspaceAuthorizationVersion } from "./schema-version.ts";
+import { authenticationVersion, managementVersion, requireRuntimeSchema, workspaceAuthorizationVersion } from "./schema-version.ts";
 
 export interface ShardRoute {
   shard_id: string;
@@ -15,7 +15,7 @@ export interface ShardRoute {
 type Access = { workspaceId: string; writable: boolean } & ({ actorId: string } | { sessionDigest: string });
 
 export function createShardDirectory(connection: DatabaseConnection) {
-  return async (organizationId: string, access?: Access):
+  return async (organizationId: string, access: Access | undefined, workspaceId: string):
     Promise<ShardRoute & { actorId: string | undefined }> => connection.transaction(true, async (db) => {
     const version = await requireRuntimeSchema(db, "control");
     let actorId: string | undefined;
@@ -37,6 +37,11 @@ export function createShardDirectory(connection: DatabaseConnection) {
     const route = result.rows[0];
     if (!route) throw failure("unknown_tenant");
     if (route.status !== "active" || !["active", "draining"].includes(route.lifecycle)) throw failure("unavailable");
+    if (!access && version >= managementVersion) {
+      const { rows: [result] } = await db.execute<{ ready: boolean }>(sql`
+        select control.workspace_is_ready(${organizationId}::uuid, ${workspaceId}::uuid) as ready`);
+      if (!result?.ready) throw failure("permission");
+    }
     return { ...route, actorId };
   });
 }

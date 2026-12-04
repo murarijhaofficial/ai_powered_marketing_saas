@@ -32,3 +32,11 @@ The router's server entry point takes the actor ID supplied by authentication, r
 - **Task** F03.2
 
 Use Node's supported scrypt implementation with per-password salts and PostgreSQL for session state, rate counters and audit events. The browser holds an opaque session token and the control primary stores its digest. Session renewal and revocation serialize on the actor. Workspace operations resolve the authenticated actor and verify current membership within one control-primary query before invoking the existing tenant router. The restricted runtime uses narrowly granted functions owned by the control migrator. The tenant migration stream retains its existing schema. See the [auth security documentation](docs/SECURITY.md#password-authentication-and-sessions).
+
+## D-005 · Publish tenant reservations after the shard commits
+
+- **Date** 2026-12-04
+- **Status** Accepted
+- **Task** F03.3
+
+The control primary reserves stable IDs and creates the organization, owner and paused assignment atomically. A separate, idempotent transaction on the assigned shard writes the route or workspace. The control primary makes the reservation ready once the shard commit succeeds and the assignment still matches. The same actor and creation key can recover a failed shard attempt or an interrupted publication. Catalog queries and tenant authorization require ready resources. Workspace switching persists a preference on the session after a normal routed read, and role changes serialize per organization to preserve the last active owner. [Management API and recovery](docs/SECURITY.md#organization-and-workspace-management)

@@ -1,29 +1,15 @@
 import { createHmac } from "node:crypto";
 import type { readAuthEnv } from "@marketing/config";
-import type { ApiError } from "@marketing/contracts";
 import type { AuthStore } from "@marketing/db";
 import express from "express";
-import type { CookieOptions, ErrorRequestHandler, Request, Response, Router } from "express";
+import type { CookieOptions, Request, Response, Router } from "express";
 import { hashPassword, newSessionToken, readCredentials, readSessionDigest, sessionCookie, verifyPassword } from "./auth-crypto.ts";
+import { browserAccess, error, handleBodyError, jsonBody, requestId, unauthenticated } from "./http-security.ts";
 
 export type AuthOptions = { config: NonNullable<ReturnType<typeof readAuthEnv>>; store: AuthStore };
 const cookieOptions: CookieOptions = { httpOnly: true, secure: true, sameSite: "lax", path: "/" };
-const csrfHeader = "X-CSRF-Protection";
-const jsonBody = express.json({ limit: "4kb", inflate: false });
 const passwordWorkLimit = 2;
 let activePasswordWork = 0;
-
-function requestId(response: Response) {
-  return response.get("X-Request-Id")!;
-}
-
-function error(response: Response, status: number, code: ApiError["error"]["code"], message: string) {
-  response.status(status).json({ error: { code, message, requestId: requestId(response) } } satisfies ApiError);
-}
-
-function unauthenticated(response: Response) {
-  error(response, 401, "UNAUTHENTICATED", "Sign in to continue.");
-}
 
 function rateLimited(response: Response, retryAfter: number) {
   response.set("Retry-After", String(retryAfter));
@@ -34,29 +20,7 @@ export function createAuthRouter({ config, store }: AuthOptions): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
   const rateKey = Buffer.from(config.AUTH_RATE_LIMIT_KEY, "hex");
 
-  router.use((request, response, next) => {
-    const origin = request.get("Origin");
-    response.vary("Origin");
-    if (origin === config.AUTH_ORIGIN) {
-      response.set("Access-Control-Allow-Origin", origin).set("Access-Control-Allow-Credentials", "true")
-        .set("Access-Control-Expose-Headers", "Retry-After, X-Request-Id");
-    }
-    if ((origin !== undefined && origin !== config.AUTH_ORIGIN) ||
-        (request.method === "POST" && (origin !== config.AUTH_ORIGIN || request.get(csrfHeader) !== "1"))) {
-      error(response, 403, "CSRF_REJECTED", "Request origin or CSRF check failed.");
-      return;
-    }
-    if (request.method === "OPTIONS") {
-      if (origin !== config.AUTH_ORIGIN) {
-        error(response, 403, "CSRF_REJECTED", "Request origin or CSRF check failed.");
-        return;
-      }
-      response.set("Access-Control-Allow-Methods", "GET, POST")
-        .set("Access-Control-Allow-Headers", `Content-Type, ${csrfHeader}`).status(204).end();
-      return;
-    }
-    next();
-  });
+  router.use(browserAccess(config.AUTH_ORIGIN, "GET, POST"));
 
   function credentialsHandler(action: "register" | "login") {
     return async (request: Request, response: Response) => {
@@ -126,15 +90,6 @@ export function createAuthRouter({ config, store }: AuthOptions): Router {
     } else unauthenticated(response);
   });
 
-  const handleBodyError: ErrorRequestHandler = (failure: unknown, _request, response, next) => {
-    if (failure && typeof failure === "object" && "type" in failure &&
-        ["entity.parse.failed", "entity.too.large", "encoding.unsupported", "charset.unsupported",
-          "request.size.invalid"].includes(String(failure.type))) {
-      error(response, 400, "INVALID_REQUEST", "Provide a valid JSON request.");
-      return;
-    }
-    next(failure);
-  };
   router.use(handleBodyError);
   return router;
 }

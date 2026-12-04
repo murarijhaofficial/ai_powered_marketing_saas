@@ -21,3 +21,23 @@ The API hashes passwords with Node's asynchronous scrypt and a random salt. It a
 The `__Host-session` cookie is Secure, HttpOnly, SameSite=Lax and host-only. The control primary stores only the SHA-256 digest of a 256-bit random token. Use `/rotate` before the 30-minute session expiry to extend it up to the original 12-hour deadline. Workspace handlers pass the cookie digest to `transactionForSession`, which resolves the actor and verifies workspace permissions on the control primary before routing to the existing tenant transaction and RLS checks.
 
 The restricted runtime can execute the auth routines and cannot directly query or modify the auth tables. Authentication audit rows record the event, timestamp, optional actor ID and server-generated request ID. The control owner should periodically prune expired sessions and rate windows older than the previous 15-minute window, and apply the approved retention policy to audit events. Email verification, account recovery and MFA remain public-launch requirements.
+
+## Organization and workspace management
+
+Use the session cookie on all routes. POST and PATCH require the configured origin and `X-CSRF-Protection: 1`. Create and rename bodies are JSON with one `name` field. Names are trimmed, Unicode-normalized and limited to 120 characters. Both create routes require a non-zero UUID in `Idempotency-Key`. Reuse the same key and normalized name on retry. Keys belong to the actor for organization creation and to the actor and organization for workspace creation. Reusing a key with a different name returns `409 IDEMPOTENCY_CONFLICT`.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET or POST `/v1/organizations` | List the actor's ready organizations or create an organization with the actor as owner. |
+| GET or PATCH `/v1/organizations/{orgId}` | Read an organization as an active member or rename it as an owner or admin. |
+| GET or POST `/v1/organizations/{orgId}/workspaces` | List accessible ready workspaces or provision a workspace as an owner or admin. |
+| GET or PATCH `/v1/organizations/{orgId}/workspaces/{workspaceId}` | Read an accessible workspace or rename it as an owner or admin. |
+| POST `/v1/organizations/{orgId}/workspaces/{workspaceId}/switch` | Verify membership, the primary assignment and the workspace row with RLS, then save the selection on the current session. |
+| GET `/v1/workspace-context` | Return the selected workspace or `{"workspace":null}` when the selection is absent or no longer authorized. |
+| PATCH `/v1/organizations/{orgId}/memberships/{actorId}` | An owner can change an existing active member's `role` to `owner`, `admin` or `member`, or revoke membership by setting `role` to `null`. The database rejects changes that would remove the last active owner. |
+
+Lists accept an optional `after` UUID and return up to 100 `items` and a `nextCursor`. Successful creates, including retries, return `201` and a resource URL in `Location`. Missing or inaccessible resources return `404`. An active member who lacks management rights receives `403`. The switch selection is a session preference. Every tenant operation still goes through session authorization, the shard routing fence and RLS.
+
+An organization reservation commits its owner, paused assignment and audit entry in one control transaction. New assignments prefer the active shard with the fewest assignments among configured primaries that pass the live checks. A separate shard transaction creates the organization route or workspace. The control primary publishes the matching reservation after that commit. Unpublished resources stay hidden. Control records progress as `pending`, `failed` or `ready` and audits reservations, recorded failures, publication, role changes, renames and workspace switches.
+
+On `503`, retry the create with the same session actor, key and name after `Retry-After`. A failed shard call records `failed` when the control primary is reachable. If the shard commits but publication fails, the control row can remain `pending`. Both cases reuse the original resource ID and check the assigned route before publishing. An already committed shard row is safe to replay. If retries continue to fail, use the request ID and tenant audit to locate the reservation, confirm its shard identity and routing version, and restore the assigned primary before retrying. Keep a pending organization's assignment paused until publication succeeds.
