@@ -1,0 +1,135 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomInt } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
+import { readDatabaseEndpoint, readDatabaseTuning, readShardEndpoints } from "@marketing/config";
+import { sql } from "drizzle-orm";
+import { createPrimaryConnection, createReplicaConnection } from "./connection.ts";
+import type { DatabaseConnection } from "./connection.ts";
+import { verifyNeonEndpoint } from "./database-roles.ts";
+import { createShardDirectory } from "./directory.ts";
+import { databaseError, failure } from "./errors.ts";
+import { createPoolCache } from "./pool-cache.ts";
+import { createReplicaHealth } from "./replica-health.ts";
+import { requireRuntimeSchema } from "./schema-version.ts";
+import { authorizedScope } from "./tenant-context.ts";
+import type { TenantContext } from "./tenant-context.ts";
+import { createWorkspaceSettingsScope } from "./workspace-settings.ts";
+import type { WorkspaceSettings } from "./workspace-settings.ts";
+
+export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
+export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
+const activeTenant = new AsyncLocalStorage<TenantContext>();
+
+export function createTenantRouter(env: NodeJS.ProcessEnv) {
+  const tuning = readDatabaseTuning(env);
+  const endpoints = readShardEndpoints(env);
+  if (endpoints.size === 0) throw failure("configuration");
+  const directoryEndpoint = readDatabaseEndpoint(env, "DATABASE_URL");
+  verifyNeonEndpoint(directoryEndpoint, "control", "primary");
+  const directory = createPrimaryConnection(directoryEndpoint, tuning);
+  const resolve = createShardDirectory(directory);
+  const cache = createPoolCache(tuning.DB_SHARD_POOL_CACHE_MAX);
+  const health = createReplicaHealth(tuning);
+  let closing: Promise<void> | undefined;
+
+  async function retrySafe<T>(run: () => Promise<T>, canRetry = () => true): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await run();
+      } catch (error) {
+        const classified = databaseError(error);
+        if (!canRetry() || !["connection", "timeout", "conflict"].includes(classified.category) ||
+            attempt >= tuning.DB_SAFE_READ_ATTEMPTS) throw classified;
+        await setTimeout(randomInt(1, 101 * 2 ** (attempt - 1)));
+      }
+    }
+  }
+
+  function useEndpoint<T>(reference: string, role: "primary" | "replica", run: (db: DatabaseConnection) => Promise<T>) {
+    const endpoint = endpoints.get(reference);
+    if (!endpoint) throw failure("configuration");
+    verifyNeonEndpoint(endpoint, "tenant", role);
+    return cache.use(`${role}:${reference}`, () => role === "primary"
+      ? createPrimaryConnection(endpoint, tuning)
+      : createReplicaConnection(endpoint, tuning), run);
+  }
+
+  async function transaction<T>(context: TenantContext, mode: AccessMode,
+    run: (repositories: { settings: WorkspaceSettings }) => Promise<T>): Promise<T> {
+    try {
+      if (closing) throw failure("unavailable");
+      const scope = authorizedScope(context);
+      if (activeTenant.getStore()) throw failure("cross_shard");
+      if (!Object.values(AccessMode).includes(mode)) throw failure("configuration");
+      const route = await retrySafe(() => resolve(scope.organizationId));
+      const writable = mode === AccessMode.WRITE;
+      let entered = false;
+      const onConnection = (connection: DatabaseConnection, replica = false) => connection.transaction(!writable, async (db) => {
+        await requireRuntimeSchema(db, "tenant", replica);
+        await db.execute(sql`select set_config('app.organization_id', ${scope.organizationId}, true),
+          set_config('app.workspace_id', ${scope.workspaceId}, true)`);
+        const fenced = await db.execute<{ matches: boolean }>(sql`
+          select tenant.route_matches(${route.shard_id}::uuid, ${route.routing_version}::integer, ${writable}::boolean) as matches`);
+        if (!fenced.rows[0]?.matches) throw failure("stale_route");
+        const workspace = await db.execute(sql`select 1 from tenant.workspaces
+          where organization_id = ${scope.organizationId}::uuid and id = ${scope.workspaceId}::uuid`);
+        if (!workspace.rows.length) throw failure("permission");
+        const repositories = createWorkspaceSettingsScope(db, scope.organizationId, scope.workspaceId, writable);
+        entered = true;
+        try {
+          const result = await activeTenant.run(context, () => run({ settings: repositories.settings }));
+          repositories.finish();
+          return result;
+        } catch (error) {
+          try { repositories.finish(); } catch { /* Keep the original failure. */ }
+          throw error;
+        }
+      });
+
+      if (mode === AccessMode.EVENTUAL_READ) {
+        if (route.replica_ref) {
+          try {
+            return await useEndpoint(route.replica_ref, "replica", async (connection) => {
+              if (!await health.healthy(connection)) throw failure("unavailable");
+              try {
+                return await onConnection(connection, true);
+              } catch (error) {
+                const classified = databaseError(error);
+                if (["connection", "timeout", "schema_version"].includes(classified.category)) health.failed(connection);
+                throw classified;
+              }
+            });
+          } catch (error) {
+            const classified = databaseError(error);
+            // A callback is never replayed, even on an eligible read.
+            if (entered || !["connection", "timeout", "unavailable", "schema_version", "stale_route"].includes(classified.category)) {
+              throw classified;
+            }
+          }
+        }
+        if (tuning.DB_EVENTUAL_READ_FALLBACK === "reject") throw failure("unavailable");
+      }
+      const onPrimary = () => useEndpoint(route.primary_ref, "primary", onConnection);
+      return await (writable ? onPrimary() : retrySafe(onPrimary, () => !entered));
+    } catch (error) {
+      throw databaseError(error);
+    }
+  }
+
+  return {
+    transaction,
+    async check() {
+      if (closing) return false;
+      try {
+        await retrySafe(() => directory.transaction(true, (db) => requireRuntimeSchema(db, "control")));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    close() {
+      closing ??= Promise.all([cache.close(), directory.close()]).then(() => undefined);
+      return closing;
+    },
+  };
+}

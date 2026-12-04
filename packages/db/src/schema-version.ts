@@ -1,0 +1,36 @@
+import { sql } from "drizzle-orm";
+import type { DatabaseSession } from "./connection.ts";
+import { databaseRoles, shardReader } from "./database-roles.ts";
+import { failure } from "./errors.ts";
+
+export const schemaVersion = { control: 2, tenant: 2 } as const;
+export type MigrationStream = keyof typeof schemaVersion;
+
+export async function requireRuntimeSchema(db: DatabaseSession, stream: MigrationStream, replica = false) {
+  const { legacy, restricted } = databaseRoles[stream];
+  const reader = stream === "tenant" && replica ? shardReader : restricted.runtime;
+  const identity = await db.execute<{ allowed: boolean }>(sql`
+    select current_user in (${legacy.runtime}, ${restricted.runtime}, ${reader}) and session_user = current_user
+      and not rolsuper and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication
+      and not has_database_privilege(current_database(), 'CREATE')
+      and not coalesce(has_schema_privilege(to_regnamespace('public'), 'CREATE'), false)
+      and not exists (select 1 from pg_roles parent where parent.oid <> r.oid
+        and pg_has_role(r.oid, parent.oid, 'MEMBER')) as allowed
+    from pg_roles r where rolname = current_user`);
+  if (!identity.rows[0]?.allowed) throw failure("permission");
+
+  const history = stream === "control"
+    ? sql`select max(version) as version from control_meta.migration_history`
+    : sql`select max(version) as version from tenant_meta.migration_history`;
+  const result = await db.execute<{ version: number | null }>(history);
+  if (result.rows[0]?.version !== schemaVersion[stream]) throw failure("schema_version");
+  if (stream === "tenant") {
+    const policy = await db.execute<{ enforced: boolean }>(sql`
+      select count(*) = 2 and bool_and(relrowsecurity and relforcerowsecurity
+        and pg_get_userbyid(relowner) = case when current_user = ${legacy.runtime} then ${legacy.migrator} else ${restricted.migrator} end
+        and not pg_has_role(current_user, relowner, 'MEMBER')) as enforced
+      from pg_class
+      where oid in ('tenant.workspaces'::regclass, 'tenant.workspace_settings'::regclass)`);
+    if (!policy.rows[0]?.enforced) throw failure("permission");
+  }
+}

@@ -1,0 +1,30 @@
+# Database migrations
+
+The two SQL streams live under `packages/db/migrations`. The runner requires contiguous, immutable filenames, checks SHA-256 history and commits each migration with its ledger entry. A direct PostgreSQL connection holds a non-blocking advisory lock per database and stream. Tenant migrations check the target shard UUID. [Neon direct connections](https://neon.com/docs/connect/connection-pooling)
+
+```sh
+pnpm db:migrate plan control
+pnpm db:migrate plan tenant
+pnpm db:migrate status control
+pnpm db:migrate status tenant <shard-uuid>
+pnpm db:migrate apply control
+pnpm db:migrate apply tenant <shard-uuid>
+```
+
+Plan reads files offline. Status reports applied and pending versions. Apply requires `DB_MIGRATION_APPLY=1` and the designated migration login. Inject `DB_CONTROL_DIRECT_URL` for the control stream and `DB_TENANT_DIRECT_URL` for each tenant target. Review project, branch, database, role and shard UUID. Apply control first and tenant streams after it. The first tenant apply atomically records the supplied shard identity. Migration runs are independent of API and worker boot.
+
+The F02 binary requires schema version 2. Version 2 removes implicit `PUBLIC` privileges for future objects and grants the restricted shard reader scoped SELECT and route checks. Version 1 retains its original checksums. The runner maps the original version 1 grant recipients to the restricted logins when applying that version as `control_migrator` or `shard_migrator`. Existing local version 1 ledgers remain valid.
+
+For the initial Neon development shard, run the following from the repository root after building the database package. Use the direct hostname independently confirmed for the development branch. The initializer verifies all four connections and both migrators' ability to create schemas before applying either stream. It registers the shard as provisioning, applies the tenant stream with the same UUID, verifies both runtime schema checks, and activates the registry entry. Rerunning preserves the shard ID and endpoint reference.
+
+```sh
+pnpm --filter @marketing/db... build
+node --env-file=apps/api/.env --env-file=.env.migrations packages/db/dist/migrate-cli.js verify-development
+DB_MIGRATION_APPLY=1 node --env-file=apps/api/.env --env-file=.env.migrations packages/db/dist/migrate-cli.js initialize-development
+```
+
+In PowerShell, set `$env:DB_MIGRATION_APPLY = "1"` immediately before the initializer and run `Remove-Item Env:DB_MIGRATION_APPLY` afterward. Keep the flag and direct URLs out of the API and worker environments.
+
+For future changes, explicitly test and release the required runtime version range before migrating a live fleet. Expand additively, backfill in resumable batches, verify every shard, switch readers and writers, and contract after retiring the old callers and establishing a recovery point. Use separately reviewed procedures for destructive changes and statements that require a transaction break.
+
+On failure, retain the stream, version and error category. Re-run status on a new connection before retrying since a lost commit response can leave the migration applied. Transactional failures roll back both SQL and ledger. Correct an applied migration with a new forward migration. For data loss or unsafe changes, pause writes and restore a verified recovery branch, then reconcile later operations. [Disaster recovery](DISASTER-RECOVERY.md)

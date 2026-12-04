@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+
+saveExact: true
+strictPeerDependencies: true
+# Use the packaged Sharp binaries without running the source-build install hook.
+allowBuilds:
+  sharp: false

@@ -1,0 +1,23 @@
+# Deployment templates for later use with authorized Render services.
+services:
+  - type: web
+    name: marketing-api
+    runtime: node
+    autoDeployTrigger: "off"
+    buildCommand: corepack pnpm install --frozen-lockfile --prod=false && corepack pnpm --filter @marketing/api... build
+    startCommand: node apps/api/dist/index.js
+    healthCheckPath: /health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+  - type: worker
+    name: marketing-worker
+    runtime: node
+    autoDeployTrigger: "off"
+    buildCommand: corepack pnpm install --frozen-lockfile --prod=false && corepack pnpm --filter @marketing/worker... build
+    startCommand: node apps/worker/dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production

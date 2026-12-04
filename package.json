@@ -1,0 +1,33 @@
+{
+  "name": "marketing-saas-foundation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=24.23.0 <25"
+  },
+  "scripts": {
+    "dev": "pnpm run build:packages && pnpm -r --parallel --filter \"./apps/*\" --fail-if-no-match dev",
+    "build:packages": "pnpm -r --filter \"./packages/*\" --fail-if-no-match build",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "pnpm run build:packages && pnpm -r typecheck",
+    "test:unit": "pnpm run build:packages && node --test \"tests/unit/*.test.mjs\"",
+    "test:integration": "pnpm --filter @marketing/api... --filter @marketing/worker... build && node --test \"tests/integration/*.test.mjs\"",
+    "test": "pnpm run test:unit && pnpm run test:integration",
+    "build": "pnpm -r build",
+    "test:smoke": "node --test \"tests/smoke/*.test.mjs\"",
+    "test:postgres": "node --test \"tests/postgres/*.test.mjs\"",
+    "db:migrate": "pnpm --filter @marketing/db... build && node packages/db/dist/migrate-cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "eslint": "10.16.0",
+    "typescript": "5.9.3",
+    "@eslint/js": "10.0.1",
+    "@next/eslint-plugin-next": "16.5.0",
+    "typescript-eslint": "8.74.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0"
+  }
+}

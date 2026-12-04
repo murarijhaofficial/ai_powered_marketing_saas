@@ -1,0 +1,13 @@
+# Sequential implementation backlog
+- [x] F01 Bootstrap pnpm workspace, Next.js web, Express API, worker skeleton, strict TS, env validation, lint/test/build, CI, health endpoints. No feature integrations. Verify clean install and all checks.
+- [x] F02 Database foundation, control-plane directory, shard and access-mode routing, tenant context and RLS, migrations, resilience, tests and database runbooks (F02.1–F02.9). Verified against local PostgreSQL 17.12 with two shard databases and a streaming standby. Hosted CI and live Neon validation are separate release checks. See PROGRESS.md.
+- [ ] F03 Authentication, organizations, workspaces, invitations, RBAC, audit, isolation and recovery tests.
+- [ ] F04 App shell, responsive navigation, workspace switcher, accessible forms and error states; no fake metrics.
+- [ ] F05 Durable jobs/outbox, webhook ingress, dedupe, retries, dead-letter and worker recovery tests.
+- [ ] F06 Provider registry, credential encryption, OAuth transactions, capabilities, Meta adapter; verify official docs and approvals before enabling.
+- [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
+- [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
+- [ ] F09 Inbox and WhatsApp with consent and provider policy checks.
+- [ ] F10 Google and LinkedIn adapters, ads reporting then approved campaign mutations; verify exact API access.
+- [ ] F11 Analytics, trend sources, internal MCP, quotas, billing and operational controls.
+- [ ] F12 Staging deployment, load tests, security review, backup restore, provider approvals, production readiness review.

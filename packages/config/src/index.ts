@@ -1,0 +1,153 @@
+import { isIP } from "node:net";
+import { z } from "zod";
+
+const nodeEnv = z.enum(["development", "test", "production"]).default("development");
+const port = z.string().regex(/^\d{1,5}$/).transform(Number).pipe(z.number().int().min(1).max(65535));
+
+const dnsLabel = /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i;
+
+function isDnsHostname(hostname: string) {
+  const name = hostname.replace(/\.$/, "");
+  return name.length <= 253 && isIP(name) === 0 && name.split(".").every((label) => dnsLabel.test(label));
+}
+
+const databaseUrl = z.string().transform((value, context) => {
+  try {
+    if (/[\s\\]/u.test(value)) throw new Error();
+    const url = new URL(value);
+    const sslmode = url.searchParams.get("sslmode");
+    const channelBinding = url.searchParams.get("channel_binding");
+    const allowedParameters = new Set(["sslmode", "channel_binding"]);
+
+    if (
+      !["postgres:", "postgresql:"].includes(url.protocol) ||
+      !url.hostname || !url.username || url.port === "0" ||
+      !/^\/[^/]+$/u.test(url.pathname) || url.hash ||
+      Array.from(url.searchParams.keys()).some((key) => !allowedParameters.has(key)) ||
+      url.searchParams.getAll("sslmode").length > 1 ||
+      url.searchParams.getAll("channel_binding").length > 1 ||
+      (sslmode !== null && !["disable", "require", "verify-full"].includes(sslmode)) ||
+      (channelBinding !== null && channelBinding !== "require")
+    ) {
+      throw new Error();
+    }
+
+    // Decode now so malformed escapes fail at startup rather than during a probe.
+    decodeURIComponent(url.username);
+    decodeURIComponent(url.password);
+    decodeURIComponent(url.pathname);
+
+    const tls = sslmode === "require" || sslmode === "verify-full";
+    if (!tls && channelBinding !== null) throw new Error();
+
+    // Keep TLS configuration in the driver options, where the URI cannot override it.
+    url.search = "";
+    return { connectionString: url.href, tls, enableChannelBinding: tls };
+  } catch {
+    context.addIssue({ code: "custom", message: "Invalid PostgreSQL URL" });
+    return z.NEVER;
+  }
+});
+
+const apiEnv = z.object({
+  NODE_ENV: nodeEnv,
+  PORT: port.default(4000),
+  DATABASE_URL: databaseUrl.optional(),
+}).superRefine((env, context) => {
+  if (env.NODE_ENV !== "production") return;
+
+  const database = env.DATABASE_URL;
+  const hostname = database && new URL(database.connectionString).hostname;
+  // pg sets TLS servername for DNS names. Require one for verified production TLS.
+  if (!database?.tls || !hostname || !isDnsHostname(hostname)) {
+    context.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "Production requires a TLS database URL with a DNS hostname" });
+  }
+});
+
+const workerEnv = z.object({
+  NODE_ENV: nodeEnv,
+  WORKER_HEALTH_PORT: port.default(4001),
+});
+
+const webEnv = z.object({
+  NODE_ENV: nodeEnv,
+  APP_NAME: z.string().trim().min(1).max(60).default("Marketing SaaS"),
+});
+
+function parseEnv<Schema extends z.ZodType>(schema: Schema, raw: NodeJS.ProcessEnv): z.output<Schema> {
+  const result = schema.safeParse(raw);
+  if (result.success) return result.data;
+
+  const fields = [...new Set(result.error.issues.map((issue) => issue.path.join(".")))];
+  throw new Error(`Invalid environment variables: ${fields.join(", ")}`);
+}
+
+export type DatabaseEndpoint = z.output<typeof databaseUrl>;
+
+export function readDatabaseEndpoint(raw: NodeJS.ProcessEnv, name: string, direct = false): DatabaseEndpoint {
+  const mode = nodeEnv.safeParse(raw.NODE_ENV);
+  if (!mode.success) throw new Error("Invalid environment variables: NODE_ENV");
+  if (!/^[A-Z][A-Z0-9_]{0,62}$/.test(name) || !Object.hasOwn(raw, name)) {
+    throw new Error("Database endpoint configuration is missing or invalid");
+  }
+  const result = databaseUrl.safeParse(raw[name]);
+  if (!result.success) throw new Error("Database endpoint configuration is missing or invalid");
+  const hostname = new URL(result.data.connectionString).hostname;
+  if ((mode.data === "production" && (!result.data.tls || !isDnsHostname(hostname))) ||
+      (direct && hostname.toLowerCase().split(".")[0]?.endsWith("-pooler"))) {
+    throw new Error("Database endpoint configuration is missing or invalid");
+  }
+  return result.data;
+}
+
+function boundedInteger(min: number, max: number) {
+  return z.string().regex(/^\d{1,8}$/).transform(Number).pipe(z.number().int().min(min).max(max));
+}
+
+const databaseTuning = z.object({
+  DB_POOL_MAX: boundedInteger(1, 50).default(5),
+  DB_SHARD_POOL_CACHE_MAX: boundedInteger(1, 100).default(8),
+  DB_CONNECT_TIMEOUT_MS: boundedInteger(100, 30_000).default(2_000),
+  DB_STATEMENT_TIMEOUT_MS: boundedInteger(100, 60_000).default(2_000),
+  DB_IDLE_TIMEOUT_MS: boundedInteger(100, 300_000).default(30_000),
+  DB_REPLICA_PROBE_INTERVAL_MS: boundedInteger(100, 60_000).default(5_000),
+  DB_REPLICA_MAX_REPLAY_AGE_MS: boundedInteger(1, 3_600_000).optional(),
+  DB_EVENTUAL_READ_FALLBACK: z.enum(["primary", "reject"]).default("primary"),
+  DB_SAFE_READ_ATTEMPTS: boundedInteger(1, 4).default(2),
+});
+
+export function readDatabaseTuning(raw: NodeJS.ProcessEnv) {
+  return parseEnv(databaseTuning, raw);
+}
+
+export function readShardEndpoints(raw: NodeJS.ProcessEnv): ReadonlyMap<string, DatabaseEndpoint> {
+  const names = raw.DB_SHARD_ENDPOINT_REFS?.split(",").map((name) => name.trim()) ?? [];
+  const endpoints = new Map<string, DatabaseEndpoint>();
+  for (const name of names) {
+    if (!/^DB_SHARD_[A-Z0-9_]{1,50}_URL$/.test(name) || endpoints.has(name)) {
+      throw new Error("Invalid environment variables: DB_SHARD_ENDPOINT_REFS");
+    }
+    endpoints.set(name, readDatabaseEndpoint(raw, name));
+  }
+  return endpoints;
+}
+
+function rejectMigrationCredentials(raw: NodeJS.ProcessEnv) {
+  const migrationKeys = ["DB_CONTROL_DIRECT_URL", "DB_TENANT_DIRECT_URL", "DB_MIGRATION_APPLY"];
+  const unexpected = migrationKeys.filter((key) => Object.hasOwn(raw, key));
+  if (unexpected.length) throw new Error(`Invalid environment variables: ${unexpected.join(", ")}`);
+}
+
+export function readApiEnv(raw: NodeJS.ProcessEnv) {
+  rejectMigrationCredentials(raw);
+  return parseEnv(apiEnv, raw);
+}
+
+export function readWorkerEnv(raw: NodeJS.ProcessEnv) {
+  rejectMigrationCredentials(raw);
+  return parseEnv(workerEnv, raw);
+}
+
+export function readWebEnv(raw: NodeJS.ProcessEnv) {
+  return parseEnv(webEnv, raw);
+}

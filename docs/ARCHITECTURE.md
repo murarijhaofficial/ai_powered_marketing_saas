@@ -1,0 +1,15 @@
+# Architecture decisions
+Modular monolith, separate worker process. apps/web, apps/api, apps/worker; packages/db, contracts, auth, policy, integrations, jobs, ai, ui. REST /v1 with OpenAPI, Zod, structured errors and request IDs. Domain services shared by REST and future MCP tools. No database access from browser. Use a maintained PostgreSQL-backed durable queue initially (evaluate pg-boss with Neon direct/pooled connection requirements); no in-memory scheduling. Transactional outbox for domain events; at-least-once delivery with idempotent consumers. Persist webhook before acknowledgement; reconcile ambiguous external writes before retry. Store UTC timestamps and user timezone. Object storage via signed URLs; ephemeral Render disk only for temporary processing.
+
+## Database
+Directory-based organization sharding. Control plane stores identity, organization memberships, shard directory and billing. Tenant shard stores workspace domain data. Initially one physical Neon project with logical separation; second shard optional. Router resolves authenticated organization to an allowlisted shard configuration, never accepts arbitrary connection strings. One writer per shard; optional read-only Neon compute. Explicit consistency mode; authorization, mutations, jobs and read-after-write always use primary. Replica fallback for eligible reads only with bounded concurrency. Pooled connections for normal queries, direct for migrations and session-dependent operations. Bound total pools per process and across instances. Use tenant-scoped composite keys and foreign keys, RLS with transaction-local tenant context, non-owner runtime roles without BYPASSRLS; test pool reuse. No cross-shard foreign keys or transactions. Use sagas/outbox for cross-plane changes. Globally unique IDs. Time partition high-volume events only when measured need exists. Migrations versioned per shard, expand/contract, serialized and tested. Shard move: provision target, copy, validate counts/checksums, quiesce writes/jobs, catch up, atomically switch directory epoch, fence old writer, verify and retain rollback plan; no blind dual writes. Test with two independent local databases before claiming shard support.
+
+## Deployment
+Vercel commercial plan for production; Render always-on API and worker; Neon primary, optional replica. Separate dev/staging/prod credentials and data. Render blueprint and Vercel config only after build verified. No production migration on every instance boot. Use controlled migration job. Health/readiness endpoints, graceful shutdown, structured logs, queue lag, DB latency, replica errors, alerts, backups and restore drills.
+
+## References
+https://neon.com/docs/introduction/read-replicas
+https://neon.com/docs/connect/connection-pooling
+https://render.com/docs/free
+https://render.com/docs/background-workers
+https://vercel.com/docs/plans/hobby

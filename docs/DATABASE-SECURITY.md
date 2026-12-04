@@ -1,0 +1,9 @@
+# Database security
+
+F03 should authenticate the actor and check organization membership and workspace permission on the primary before calling `tenantContextFromAuthorization` with the authorized actor, organization and workspace UUIDs. Treat IDs from requests and jobs as untrusted inputs to authorization. The factory validates ID format and creates an in-process capability. Its caller is responsible for authorization. F02 exposes no tenant-facing HTTP route.
+
+The router sets the organization and workspace through parameterized, transaction-local PostgreSQL settings. Repositories supply explicit scope predicates. Both workspace tables use FORCE RLS for reads and writes. Missing scope denies access. The composite foreign key enforces organization and workspace identity even when the referenced workspace is invisible to the query. Transaction completion clears context before pool reuse. [PostgreSQL row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+
+Migration roles own their respective schemas. Directory runtime can read routing metadata and the migration version. Tenant runtime can look up workspaces and read or change settings. Both runtime logins require separate credentials and must lack table ownership, `BYPASSRLS`, schema creation, broad role membership, `TRUNCATE` and migration role membership. Check grants in every environment and after a restore. [Neon role management](https://neon.com/docs/manage/roles)
+
+The route verification function runs with a fixed search path and explicit EXECUTE grant. It validates the organization's shard and version and locks the fence row during writes. Restrict access to migration credentials and migration source. Runtime can set PostgreSQL custom variables, so keep connection credentials and arbitrary SQL execution out of untrusted interfaces. Use verified TLS. Log error categories and request IDs without connection URLs, driver error text, SQL or bound values.

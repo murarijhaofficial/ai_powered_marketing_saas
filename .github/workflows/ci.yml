@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_USER: f01_test
+          POSTGRES_PASSWORD: ci-only-test-password
+          POSTGRES_DB: f01_test
+        ports:
+          - 5432/tcp
+          - 5433/tcp
+        options: >-
+          --health-cmd "pg_isready -U f01_test -d f01_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level high
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Start a streaming PostgreSQL standby
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          PGPASSWORD: ci-only-test-password
+        run: |
+          docker exec -u postgres -e PGPASSWORD "$POSTGRES_CONTAINER" sh -ec '
+            standby=$(mktemp -d)
+            pg_basebackup -h 127.0.0.1 -p 5432 -U f01_test -D "$standby" -R -X stream -w
+            pg_ctl -D "$standby" -l "$standby/server.log" -o "-p 5433 -c listen_addresses=*" -w start
+          '
+      - run: pnpm test:postgres
+        env:
+          TEST_DATABASE_URL: postgresql://f01_test:ci-only-test-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/f01_test
+          TEST_DATABASE_REPLICA_URL: postgresql://f01_test:ci-only-test-password@127.0.0.1:${{ job.services.postgres.ports[5433] }}/f01_test
+      - run: pnpm build
+      - run: pnpm test:smoke

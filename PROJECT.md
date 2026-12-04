@@ -1,0 +1,8 @@
+# AI Marketing SaaS — project charter
+Working name only. India-first, global-ready multi-tenant platform for businesses and agencies. Frontend Vercel Next.js; backend Render Express TypeScript; Neon PostgreSQL; pnpm monorepo. Official APIs first; MCP is an optional policy-controlled AI interface, not a replacement for webhooks or durable jobs.
+
+## MVP
+Organizations, workspaces, memberships, roles, audit; Meta Facebook/Instagram connection and publishing (subject to approvals); AI caption and hashtag suggestions with source-backed trends distinguished from generated suggestions; calendar and per-channel publishing jobs; website and Meta lead ingestion; LeadFlow-style contacts, leads, pipeline, activity timeline, assignment and follow-ups. Google Ads, LinkedIn, WhatsApp and inbox follow after foundation; full ads mutations require explicit approval. No fake connected states. No unapproved automated spending.
+
+## Definition of done
+A feature is complete only with authorization, validation, migrations, error handling, tests, accessibility, documentation and actual verified behavior. Live provider approval and deployment are separate release gates. See TASKS.md.

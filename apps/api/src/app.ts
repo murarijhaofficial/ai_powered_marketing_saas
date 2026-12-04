@@ -1,0 +1,55 @@
+import { randomUUID } from "node:crypto";
+import { healthHeaders } from "@marketing/contracts";
+import type { ApiError, HealthResponse } from "@marketing/contracts";
+import express from "express";
+import type { ErrorRequestHandler, Express } from "express";
+import helmet from "helmet";
+
+export function createApp(checkDatabase: () => Promise<boolean>): Express {
+  const app = express();
+  app.disable("x-powered-by");
+  app.disable("etag");
+  app.enable("strict routing");
+  app.enable("case sensitive routing");
+  app.use(helmet());
+  app.use((_request, response, next) => {
+    response.set(healthHeaders).set("X-Request-Id", randomUUID());
+    next();
+  });
+
+  app.get("/health/live", (_request, response) => {
+    response.json({ service: "api", status: "ok" } satisfies HealthResponse);
+  });
+
+  app.get("/health/ready", async (_request, response) => {
+    const ready = await checkDatabase().catch(() => false);
+    response.status(ready ? 200 : 503)
+      .json({ service: "api", status: ready ? "ready" : "unavailable" } satisfies HealthResponse);
+  });
+
+  app.use((_request, response) => {
+    const requestId = response.get("X-Request-Id") ?? randomUUID();
+    response.set("X-Request-Id", requestId).status(404).json({
+      error: {
+        code: "NOT_FOUND",
+        message: "Route not found.",
+        requestId,
+      },
+    } satisfies ApiError);
+  });
+
+  const handleError: ErrorRequestHandler = (_error: unknown, _request, response, next) => {
+    const requestId = response.get("X-Request-Id") ?? randomUUID();
+    console.error(JSON.stringify({ service: "api", event: "request_error", requestId }));
+    if (response.headersSent) {
+      next(new Error("Request failed."));
+      return;
+    }
+    response.set("X-Request-Id", requestId).status(500).json({
+      error: { code: "INTERNAL_ERROR", message: "Request failed.", requestId },
+    } satisfies ApiError);
+  };
+  app.use(handleError);
+
+  return app;
+}

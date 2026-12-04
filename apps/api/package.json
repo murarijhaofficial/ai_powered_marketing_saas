@@ -1,0 +1,22 @@
+{
+  "name": "@marketing/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/index.ts",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@marketing/config": "workspace:*",
+    "@marketing/contracts": "workspace:*",
+    "@marketing/db": "workspace:*",
+    "express": "5.3.0",
+    "helmet": "8.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6"
+  }
+}
