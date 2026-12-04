@@ -153,3 +153,7 @@ Reran `verify-development` against the independently confirmed direct developmen
 Updated `BLOCKERS.md`, `TASKS.md`, and this log. The earlier lint, typecheck, unit, HTTP integration, and local PostgreSQL results apply to the existing implementation. This checkpoint added the live deployment and smoke evidence. Database changes were limited to the confirmed development branch. The probes left no tenant fixture data.
 
 Next F02 action is to verify a known tenant's route and cross-tenant row isolation using disposable fixtures on a development database with an approved fixture lifecycle, then verify write denial through a live `shard_reader` login. Hosted replica behavior and independent hosted shard primaries remain unverified because no such resources are configured.
+
+## 2026-12-04 · F03 entry check
+
+`verify-development` passed against the existing Neon development configuration. All four expected database and role mappings authenticated over TLS, both streams reported initialized, and both migrators retained `CREATE` on their own database. Both runtime roles still lack schema, public table, and temporary table creation privileges. The probe confirmed cross-database `CONNECT` remained denied and performed no database writes. F03 can proceed while the outstanding F02 hosted checks remain open.

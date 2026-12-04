@@ -145,7 +145,7 @@ export async function initializeDevelopmentShard(env: NodeJS.ProcessEnv) {
     }
     if (shard.lifecycle === "provisioning") {
       const activated = await control.query(`update control.shards set lifecycle = 'active'
-        where id = $1 and lifecycle = 'provisioning' and replica_ref is null`, [shard.id]);
+        where id = $1 and primary_ref = $2 and lifecycle = 'provisioning' and replica_ref is null`, [shard.id, primaryRef]);
       if (activated.rowCount !== 1) throw failure("conflict");
     }
     return { shardId: shard.id, primaryRef, lifecycle: "active" };

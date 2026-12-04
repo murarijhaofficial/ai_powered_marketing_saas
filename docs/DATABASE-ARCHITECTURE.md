@@ -1,6 +1,6 @@
 # Database architecture
 
-Start with one Neon primary database. The `control` schema holds global organization and workspace IDs, the shard directory, lifecycle and versioned tenant assignments. The `tenant` schema holds workspace data. The streams have independent migration ledgers. Each additional writable shard has a stable UUID and a primary that can reside on a separate Neon project.
+The Neon development branch has one primary compute serving separate control and tenant databases. The `control` schema holds global organization and workspace IDs, the shard directory, lifecycle and versioned tenant assignments. The `tenant` schema holds workspace data. The streams have independent migration ledgers. Each additional writable shard has a stable UUID and a primary that can reside on a separate Neon project.
 
 A server-side service supplies an authorized context to `createTenantRouter`. Each transaction consults the control primary, checks shard identity, assignment version and workspace registration, and exposes repositories scoped to that workspace. F02 adds no tenant HTTP route.
 

@@ -32,7 +32,8 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   const orgs = [randomUUID(), randomUUID(), randomUUID()];
   const spaces = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const roles = ["control_migrator", "control_runtime", "shard_migrator", "shard_runtime", "shard_reader"];
-  const passwords = new Map(roles.map((role) => [role, randomBytes(24).toString("hex")]));
+  const legacyTenant = ["marketing_tenant_migrator", "marketing_tenant_runtime"];
+  const passwords = new Map([...roles, ...legacyTenant].map((role) => [role, randomBytes(24).toString("hex")]));
   const dbs = [];
   const installedRoles = [];
   const connections = [];
@@ -49,7 +50,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
       await admin.end();
     }
   });
-  for (const role of roles) {
+  for (const role of passwords.keys()) {
     await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${passwords.get(role)}'`);
     installedRoles.push(role);
   }
@@ -162,7 +163,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   const env = {
     NODE_ENV: "test", DATABASE_URL: url(controlDb, roles[1]),
     DB_SHARD_ENDPOINT_REFS: primaryRef.join(","),
-    DB_SHARD_A_PRIMARY_URL: url(shardA, roles[3]), DB_SHARD_B_PRIMARY_URL: url(shardB, roles[3]),
+    [primaryRef[0]]: url(shardA, roles[3]), [primaryRef[1]]: url(shardB, roles[3]),
     DB_POOL_MAX: "1", DB_CONNECT_TIMEOUT_MS: "500", DB_REPLICA_PROBE_INTERVAL_MS: "100",
   };
   function router(overrides = {}) {
@@ -397,10 +398,11 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   });
 
   await t.test("runs the control plane and initial shard in one database under separate owners", async () => {
-    await admin.query(`GRANT CONNECT ON DATABASE "${controlDb}" TO shard_migrator, shard_runtime, shard_reader`);
-    await admin.query(`GRANT CREATE ON DATABASE "${controlDb}" TO shard_migrator`);
+    await admin.query(`GRANT CONNECT ON DATABASE "${controlDb}" TO marketing_tenant_migrator, marketing_tenant_runtime`);
+    await admin.query(`GRANT CREATE ON DATABASE "${controlDb}" TO marketing_tenant_migrator`);
     const singleShard = randomUUID();
-    assert.equal((await migrate("tenant", "apply", tenantEnv(controlDb), singleShard))[0].status, "applied");
+    const sharedEnv = { ...migrationEnv, DB_TENANT_DIRECT_URL: url(controlDb, legacyTenant[0]) };
+    assert.equal((await migrate("tenant", "apply", sharedEnv, singleShard))[0].status, "applied");
     const singleOrg = randomUUID();
     const singleWorkspace = randomUUID();
     const ref = "DB_SHARD_SINGLE_PRIMARY_URL";
@@ -408,11 +410,11 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await control.query("insert into control.organizations (id, name) values ($1, 'Single shard')", [singleOrg]);
     await control.query("insert into control.workspaces (id, organization_id, name) values ($1, $2, 'Fixture')",
       [singleWorkspace, singleOrg]);
-    const owner = await connect(url(controlDb, roles[2]));
+    const owner = await connect(url(controlDb, legacyTenant[0]));
     await owner.query("insert into tenant.organization_routes values ($1, 1, true)", [singleOrg]);
     await seedWorkspace(owner, singleOrg, singleWorkspace, { single: true });
     await control.query("insert into control.organization_shards (organization_id, shard_id) values ($1, $2)", [singleOrg, singleShard]);
-    const single = router({ DB_SHARD_ENDPOINT_REFS: ref, [ref]: url(controlDb, roles[3]) });
+    const single = router({ DB_SHARD_ENDPOINT_REFS: ref, [ref]: url(controlDb, legacyTenant[1]) });
     assert.deepEqual(await single.transaction(context(singleOrg, singleWorkspace), AccessMode.CONSISTENT_READ, get), { single: true });
     assert.equal(await router({ DATABASE_URL: url(controlDb, roles[0]) }).check(), false);
   });
