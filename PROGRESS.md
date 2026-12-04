@@ -137,3 +137,19 @@ Updated `AGENTS.md`, `PROJECT.md`, `TASKS.md` and `PROGRESS.md`, and added `BLOC
 Verified the handoff links, required blocker fields, open F02 status, and Git ignore and tracking rules for both local environment files. `pnpm lint`, `pnpm typecheck`, `pnpm test` (10 unit and 4 HTTP integration tests), and `pnpm build` passed. The previous checkpoint remains the source for PostgreSQL and Neon verification.
 
 Next action is F02 after the Neon database owner resolves [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create). Resume with the grant verification before applying either migration stream.
+
+## 2026-12-04 · F02 Neon development initialization
+
+Reran `verify-development` against the independently confirmed direct development host and its associated pooler. Both migrators returned `create_schema: true`. Both runtime logins still lack schema, public table, and temporary table creation privileges. All four identities matched over TLS, with no administrative memberships and no cross-database `CONNECT`. Closed [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create).
+
+| Check | Actual result |
+| --- | --- |
+| Database package build | `pnpm --filter @marketing/db... build` passed. |
+| Control and tenant plans | Both passed. Reviewed the four SQL files and confirmed all checksums matched the previous plans. The plans create schemas and objects, configure RLS, and restrict or grant access. |
+| Guarded initializer | Applied two migrations to each database on the Neon `development` branch. The first shard became active with ID `9bad9ba0-c6cb-49c4-b451-aa85ad1e132b`, primary reference `DB_SHARD_1_PRIMARY_URL`, and no replica reference. A second run returned the same ID, reference, and lifecycle. A catalog check found one matching registry row and the same tenant shard identity. |
+| Migration ledgers and post-apply preflight | Both ledgers report versions 1 and 2 applied with matching checksums. All four connections report their stream initialized and still pass the role and privilege checks. |
+| Live PostgreSQL smoke checks | The migration logins own their stream schemas and tables. Both protected tenant tables enforce FORCE RLS. The control runtime passed readiness and the router rejected an unknown tenant. Pooled shard runtime inserts without context and with mismatched context both returned SQLSTATE `42501` in rollback-only probes. Catalog checks confirmed reader SELECT and route-check access and denied table writes. |
+
+Updated `BLOCKERS.md`, `TASKS.md`, and this log. The earlier lint, typecheck, unit, HTTP integration, and local PostgreSQL results apply to the existing implementation. This checkpoint added the live deployment and smoke evidence. Database changes were limited to the confirmed development branch. The probes left no tenant fixture data.
+
+Next F02 action is to verify a known tenant's route and cross-tenant row isolation using disposable fixtures on a development database with an approved fixture lifecycle, then verify write denial through a live `shard_reader` login. Hosted replica behavior and independent hosted shard primaries remain unverified because no such resources are configured.
