@@ -40,3 +40,11 @@ Use Node's supported scrypt implementation with per-password salts and PostgreSQ
 - **Task** F03.3
 
 The control primary reserves stable IDs and creates the organization, owner and paused assignment atomically. A separate, idempotent transaction on the assigned shard writes the route or workspace. The control primary makes the reservation ready once the shard commit succeeds and the assignment still matches. The same actor and creation key can recover a failed shard attempt or an interrupted publication. Catalog queries and tenant authorization require ready resources. Workspace switching persists a preference on the session after a normal routed read, and role changes serialize per organization to preserve the last active owner. [Management API and recovery](docs/SECURITY.md#organization-and-workspace-management)
+
+## D-006 · Bind invitation redemption to the verified address on the control primary
+
+- **Date** 2026-12-04
+- **Status** Accepted
+- **Task** F03.4
+
+Invitation and membership mutations share the organization lock used by existing role changes. A valid session can redeem an invitation only when its credential records the exact invited address as verified and the issuer still has permission. The control primary commits the grant, token consumption and audit event together. A retry by the same verified recipient leaves membership as it stands. Organization removal clears explicit workspace grants to prevent their revival on rejoin. Registration leaves the verification record empty. Delivery is injected as a test-only adapter until a provider and a verification flow are approved. [Security and endpoint details](docs/SECURITY.md#invitations-and-membership-onboarding)

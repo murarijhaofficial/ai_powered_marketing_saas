@@ -21,6 +21,8 @@ F03.2 adds control version 4 for credentials, sessions, rate limits and authenti
 
 F03.3 adds control version 5 for tenant management and tenant version 3 for provisioning. Existing organization and workspace rows default to ready. The router accepts control versions 2 through 5 and tenant versions 2 through 3. Management requires control version 5, and provisioning checks each target primary for tenant version 3, shard identity and write availability. Apply both streams to the intended databases before enabling management. [Provisioning and recovery](SECURITY.md#organization-and-workspace-management)
 
+F03.4 adds control version 6 for invitations, membership management and verified-email binding. The router accepts control versions 2 through 6. Invitation and membership endpoints introduced in F03.4 require version 6. The migration clears explicit workspace grants belonging to previously revoked organization memberships, so those grants cannot return on rejoin. Existing credentials start without a recorded verified address. [Invitations and onboarding](SECURITY.md#invitations-and-membership-onboarding)
+
 For the initial Neon development shard, run the following from the repository root after building the database package. Use the direct hostname independently confirmed for the development branch. The initializer verifies all four connections and both migrators' ability to create schemas before applying either stream. It registers the shard as provisioning, applies the tenant stream with the same UUID, verifies both runtime schema checks, and activates the registry entry. Rerunning preserves the shard ID and endpoint reference.
 
 ```sh

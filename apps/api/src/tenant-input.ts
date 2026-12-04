@@ -5,7 +5,7 @@ export function readId(value: unknown) {
   return value.toLowerCase();
 }
 
-function readField(body: unknown, key: string): unknown {
+export function readField(body: unknown, key: string): unknown {
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
       !Object.hasOwn(body, key)) return undefined;
   return (body as Record<string, unknown>)[key];

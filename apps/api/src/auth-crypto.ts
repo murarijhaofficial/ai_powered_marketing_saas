@@ -28,32 +28,44 @@ export async function verifyPassword(password: string, hash: string | null) {
   return timingSafeEqual(key, expected) && !!match;
 }
 
+export function readTokenDigest(token: unknown) {
+  if (typeof token !== "string" || !tokenPattern.test(token) ||
+      Buffer.from(token, "base64url").toString("base64url") !== token) return null;
+  return digest(token);
+}
+
 function digest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function newSessionToken() {
+export function newOpaqueToken() {
   const token = randomBytes(32).toString("base64url");
   return { token, digest: digest(token) };
 }
+
+export const newSessionToken = newOpaqueToken;
 
 export function readSessionDigest(cookie: string | undefined) {
   const prefix = sessionCookie + "=";
   const values = cookie?.split(";").map((part) => part.trim()).filter((part) => part.startsWith(prefix));
   if (values?.length !== 1) return null;
-  const token = values[0]?.slice(prefix.length);
-  if (!token || !tokenPattern.test(token) || Buffer.from(token, "base64url").toString("base64url") !== token) return null;
-  return digest(token);
+  return readTokenDigest(values[0]?.slice(prefix.length));
 }
 
 const emailPattern = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+export function readEmail(raw: unknown) {
+  if (typeof raw !== "string") return null;
+  const email = raw.trim().toLowerCase();
+  return email.length <= 254 && email.indexOf("@") <= 64 && emailPattern.test(email) ? email : null;
+}
+
 export function readCredentials(body: unknown, registering: boolean) {
   if (!body || typeof body !== "object" || !("email" in body) || !("password" in body) ||
       Object.keys(body).length !== 2 || typeof body.email !== "string" || typeof body.password !== "string") return null;
-  const email = body.email.trim().toLowerCase();
+  const email = readEmail(body.email);
   const password = body.password;
-  if (email.length > 254 || email.indexOf("@") > 64 || !emailPattern.test(email) ||
+  if (!email ||
       !password.length || Buffer.byteLength(password) > 256 || /[\uD800-\uDFFF]/u.test(password) ||
       (registering && [...password].length < 15)) return null;
   return { email, password };

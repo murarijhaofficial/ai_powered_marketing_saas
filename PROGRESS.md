@@ -224,3 +224,21 @@ Reviewed the implementation already committed on `main` at `47fb76b70996d3bdbedf
 | Repository hygiene | Reviewed the implementation paths and scanned added lines for credential patterns. The local environment files are ignored and the index was empty before staging the handoff. |
 
 Local verification is complete. No database connection or migration write was made during this checkpoint. The next action is **F03.4 invitations and membership onboarding**, starting with scoped, expiring invitations and atomic single-use redemption on the control primary.
+
+## 2026-12-04 · F03.4 invitations and membership onboarding
+
+Started from `bbbc5b0` on `main`. Added scoped invitation issuance, listing, expiry, controlled resend, revocation and atomic redemption on the control primary. Added organization and workspace membership listings and workspace grant changes and removal. Existing organization role changes and the last-owner guard share the organization lock with the new operations. Organization removal also clears workspace grants. Acceptance requires the signed-in credential's verified address to match the invitation, so regular accounts remain gated until trusted verification is implemented. Delivery tests use an in-process adapter. [D-006](DECISIONS.md#d-006--bind-invitation-redemption-to-the-verified-address-on-the-control-primary)
+
+Changed the API routes and token helpers in `apps/api/src/`, control-primary onboarding queries in `packages/db/src/`, and control migration `0006_invitations.sql`. Updated the unit, HTTP and PostgreSQL suites, the security and migration documentation, and the task and decision records.
+
+| Check | Actual result |
+| --- | --- |
+| Lint and typecheck | `pnpm lint` and `pnpm typecheck` passed on Node.js 24.23.0 and pnpm 11.7.0. |
+| Unit and HTTP | `pnpm test` passed 19 unit and 10 HTTP integration tests, with zero skips. |
+| PostgreSQL | `pnpm test:postgres` passed 15 entries with zero skips on disposable loopback PostgreSQL 17.12 with two shard databases and a physical streaming standby. Verified registration stays unverified, matching verified fixtures can onboard, expired and rotated tokens fail, concurrent redemption creates one audit event, an audit failure rolls back redemption and grants, recipient limits apply, cross-tenant access is denied, revocation is immediate on subsequent requests, and concurrent owner removals preserve one active owner. |
+| Migration plans | The built migration CLI passed offline for control versions 1–6 and tenant versions 1–3. Version 6 is the only new migration. PostgreSQL verified local apply and repeat apply. |
+| Build and smoke | `pnpm build` and `pnpm test:smoke` passed. The PostgreSQL suite also passed built API readiness and tenant operations. |
+
+An initial TypeScript check caught widened invitation role types. The validated parser now preserves the literal role types. Windows `pg_ctl start` reported `could not create restricted token: error code 87`. Directly launching the bundled PostgreSQL executable started the disposable servers, and both stopped cleanly after testing. The migration ran exclusively on disposable local PostgreSQL.
+
+Next action is to review the local F03.4 commit. Trusted email verification and a delivery provider remain release prerequisites. F03.5 is pending.

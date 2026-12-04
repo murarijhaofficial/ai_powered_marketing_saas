@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { DatabaseConnection } from "./connection.ts";
 import { databaseError, failure } from "./errors.ts";
+import { createOnboarding } from "./onboarding.ts";
 import { managementVersion, requireRuntimeSchema, tenantProvisioningVersion } from "./schema-version.ts";
 
 type WorkspaceTarget = { organizationId: string; workspaceId: string };
@@ -80,6 +81,7 @@ export function createTenantManagement(
   }
 
   return {
+    onboarding: createOnboarding(control),
     check: () => run<boolean>(true, sql`select true as value`).catch(() => false),
     listOrganizations: (digest: string, after: string | null) => organizations(digest, null, after),
     getOrganization,

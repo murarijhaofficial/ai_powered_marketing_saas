@@ -41,3 +41,25 @@ Lists accept an optional `after` UUID and return up to 100 `items` and a `nextCu
 An organization reservation commits its owner, paused assignment and audit entry in one control transaction. New assignments prefer the active shard with the fewest assignments among configured primaries that pass the live checks. A separate shard transaction creates the organization route or workspace. The control primary publishes the matching reservation after that commit. Unpublished resources stay hidden. Control records progress as `pending`, `failed` or `ready` and audits reservations, recorded failures, publication, role changes, renames and workspace switches.
 
 On `503`, retry the create with the same session actor, key and name after `Retry-After`. A failed shard call records `failed` when the control primary is reachable. If the shard commits but publication fails, the control row can remain `pending`. Both cases reuse the original resource ID and check the assigned route before publishing. An already committed shard row is safe to replay. If retries continue to fail, use the request ID and tenant audit to locate the reservation, confirm its shard identity and routing version, and restore the assigned primary before retrying. Keep a pending organization's assignment paused until publication succeeds.
+
+## Invitations and membership onboarding
+
+Use the session cookie and the usual origin and CSRF headers for mutations. A scope is either `/v1/organizations/{orgId}` or `/v1/organizations/{orgId}/workspaces/{workspaceId}`.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `{scope}/invitations` | Managers list invitation metadata and its pending, expired, accepted or revoked status. |
+| POST `{scope}/invitations` | Send to an `email` with a scoped `role`. Returns a generic `202` for new requests and suppressed duplicates. |
+| POST `{scope}/invitations/{id}/resend` | Rotate a pending or expired token and restart its expiry. Maximum three total sends per invitation with at least 15 minutes between sends. |
+| POST `{scope}/invitations/{id}/revoke` | Revoke an unredeemed invitation. Repeated revocation returns `204`. |
+| POST `/v1/invitations/accept` | Redeem a JSON `token` using the signed-in account. Returns `204` for a successful redemption or a valid retry by that recipient. |
+| GET `{scope}/memberships` | Managers list active actors and roles. Workspace lists include inherited owners and admins. |
+| PATCH `{workspaceScope}/memberships/{actorId}` | Managers change an explicit grant for an organization member to `editor` or `viewer`, or revoke it with `role: null`. |
+
+Both lists use the existing cursor format. Owners and admins can invite organization members and workspace editors or viewers. Only owners can invite admins or change existing organization roles. Ownership is granted through the existing owner-only role change. Workspace grants do not override inherited owner or admin access. Existing grants and organization roles are preserved on acceptance. A workspace invite can onboard an actor without an organization membership as a member with one workspace grant. After organization removal, rejoining requires a fresh organization invitation. Removal revokes explicit workspace grants and invalidates relevant outstanding invitations. Subsequent workspace authorization checks see the revocation on the control primary.
+
+New users register and sign in using the existing auth routes. Existing users sign in with their existing account. Both need a trusted verification record for the exact invited email. Registration creates an unverified credential, and the API has no email verification route. Until a verifier exists, real accounts cannot redeem invitations. Invalid, expired, revoked, mismatched and unverified redemption requests receive the same `404` response.
+
+The control primary stores SHA-256 digests of 256-bit random tokens that expire after 48 hours. Resending invalidates the previous token immediately. Issuance does not look up the recipient's account. Shared PostgreSQL counters limit send and redemption attempts by source address and sending by actor, organization and recipient within an organization. Duplicate creation observes the same per-scope recipient cooldown. Acceptance and its audit event commit with the membership changes. A retry never recreates grants removed after redemption.
+
+The delivery interface passes the token to an in-process adapter only after the control transaction commits. Tests inject a local adapter with no network or HTTP inbox. A server without an injected adapter returns `503` for create and resend. If a delivery call fails after commit, an authorized manager can use the invitation list to find the entry and resend once the cooldown passes.

@@ -6,6 +6,9 @@ import type { ErrorRequestHandler, Request, Response, Router } from "express";
 import { readSessionDigest } from "./auth-crypto.ts";
 import { browserAccess, error, handleBodyError, jsonBody, requestId, unauthenticated } from "./http-security.ts";
 import { page, readId, readMembershipRole, readName } from "./tenant-input.ts";
+import type { AuthOptions } from "./auth.ts";
+import type { InvitationDelivery } from "./invitation-delivery.ts";
+import { addOnboardingRoutes } from "./onboarding.ts";
 
 const errorResponses: Partial<Record<DatabaseFailure["category"], [number, ApiError["error"]["code"], string]>> = {
   unauthenticated: [401, "UNAUTHENTICATED", "Sign in to continue."],
@@ -40,9 +43,11 @@ function digest(response: Response): string {
   return response.locals.sessionDigest as string;
 }
 
-export function createTenantManagementRouter(origin: string, store: TenantManagement): Router {
+export function createTenantManagementRouter(config: AuthOptions["config"], store: TenantManagement,
+  delivery?: InvitationDelivery): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
-  router.use(["/organizations", "/workspace-context"], browserAccess(origin, "GET, POST, PATCH", "Idempotency-Key"),
+  router.use(["/organizations", "/workspace-context", "/invitations"], browserAccess(config.AUTH_ORIGIN,
+    "GET, POST, PATCH", "Idempotency-Key"),
     (request, response, next) => {
       const sessionDigest = readSessionDigest(request.headers.cookie);
       if (!sessionDigest) return unauthenticated(response);
@@ -53,6 +58,8 @@ export function createTenantManagementRouter(origin: string, store: TenantManage
   const organization = "/organizations/:organizationId";
   const workspaces = organization + "/workspaces";
   const workspace = workspaces + "/:workspaceId";
+  addOnboardingRoutes(router, store.onboarding, config.AUTH_RATE_LIMIT_KEY, organization, workspace, digest,
+    listCursor, invalid, delivery);
 
   router.get("/organizations", async (request, response) => {
     const after = listCursor(request);

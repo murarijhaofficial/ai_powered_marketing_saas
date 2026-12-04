@@ -9,6 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createApp } from "../../apps/api/dist/app.js";
 import { newSessionToken, readSessionDigest, sessionCookie } from "../../apps/api/dist/auth-crypto.js";
+import { createLocalInvitationDelivery } from "../../apps/api/dist/invitation-delivery.js";
 import { readDatabaseEndpoint } from "../../packages/config/dist/index.js";
 import {
   AccessMode, createPrimaryConnection, createTenantRouter, databaseError, tenantContextFromAuthorization,
@@ -257,7 +258,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
 
     const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
     try {
-      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5]);
+      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6]);
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
@@ -309,7 +310,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     }
     const status = await migrate("control", "status", migrationEnv);
     assert.deepEqual(status.map(({ version, status }) => [version, status]),
-      [1, 2, 3, 4, 5].map((version) => [version, "applied"]));
+      [1, 2, 3, 4, 5, 6].map((version) => [version, "applied"]));
     const gate = (await control.query("delete from control_meta.migration_history where version >= 4 returning version, name, checksum")).rows;
     try {
       assert.equal(await main.check(), true);
@@ -640,6 +641,171 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await assert.rejects(reader.query("select tenant.provision_scope($1, $2, null, 2)", [shardIds[1], org]), { code: "42501" });
     await control.query("delete from control.auth_sessions where token_digest = $1", [viewer.digest]);
     assert.equal((await call(orgPath, { actor: viewer })).status, 401);
+  });
+
+  await t.test("F03.4 accepts verified invitations once and enforces current membership on the control primary", async (inviteTest) => {
+    const config = { AUTH_ORIGIN: "https://app.example.test", AUTH_RATE_LIMIT_KEY: "bc".repeat(32) };
+    const alternate = router();
+    const local = createLocalInvitationDelivery();
+    const servers = await Promise.all([main, alternate].map((instance) =>
+      listen(inviteTest, createServer(createApp(instance.management.check,
+        { config, store: instance.auth }, instance.management, local.delivery)))));
+    const actorFixture = async (email) => {
+      const { rows: [{ id }] } = await control.query("insert into control.actors default values returning id");
+      if (email) await control.query("insert into control.auth_credentials (actor_id, email, password_hash, verified_email) values ($1,$2,'fixture',$2)", [id, email]);
+      const session = newSessionToken();
+      await control.query("insert into control.auth_sessions values ($1,$2,now()+interval '10 minutes',now()+interval '1 hour')",
+        [session.digest, id]);
+      return { id, cookie: `${sessionCookie}=${session.token}` };
+    };
+    const owner = await actorFixture();
+    const outsider = await actorFixture("outsider@invite.example.test");
+    const adminActor = await actorFixture("admin@invite.example.test");
+    const call = async (path, { actor = owner, method = "GET", body, server = 0, key } = {}) => {
+      const headers = { Origin: config.AUTH_ORIGIN, "X-CSRF-Protection": "1" };
+      if (actor.cookie) headers.Cookie = actor.cookie;
+      if (body) headers["Content-Type"] = "application/json";
+      if (key) headers["Idempotency-Key"] = key;
+      const response = await fetch(servers[server] + "/v1" + path, { method, headers, body: body && JSON.stringify(body) });
+      return { status: response.status, cookie: response.headers.get("set-cookie")?.split(";")[0],
+        body: response.status === 204 ? null : await response.json(), request: response.headers.get("x-request-id") };
+    };
+    const create = async (path, name, actor) => {
+      const result = await call(path, { actor, method: "POST", body: { name }, key: randomUUID() });
+      assert.equal(result.status, 201);
+      return result.body.id;
+    };
+    const org = await create("/organizations", "Invitation fixtures");
+    const orgPath = "/organizations/" + org;
+    const workspace = await create(orgPath + "/workspaces", "Shared workspace");
+    const workspacePath = orgPath + "/workspaces/" + workspace;
+    const otherWorkspace = await create(orgPath + "/workspaces", "Sibling workspace");
+    const otherOrg = await create("/organizations", "Unrelated organization", outsider);
+    const invitePath = (path) => path + "/invitations";
+    const send = (path, email, role, actor) => call(invitePath(path), { method: "POST", body: { email, role }, actor });
+    const sendAndTake = async (path, email, role, actor) => {
+      assert.equal((await send(path, email, role, actor)).status, 202);
+      assert.equal((await call(invitePath(path), { actor })).status, 200);
+      const [message] = local.take();
+      assert.ok(message);
+      return message;
+    };
+    const manage = (path, entry, action, actor) =>
+      call(invitePath(path) + "/" + entry.id + "/" + action, { actor, method: "POST" });
+    const accept = (entry, actor, server) => call("/invitations/accept",
+      { actor, server, method: "POST", body: { token: entry.token } });
+    const change = (path, actorId, role, actor, server) =>
+      call(path + "/memberships/" + actorId, { actor, server, method: "PATCH", body: { role } });
+    const unavailable = async (entry, actor) => {
+      const refused = await accept(entry, actor);
+      assert.equal(refused.status, 404);
+      assert.equal(refused.body.error.message, "Invitation unavailable.");
+    };
+
+    const email = "new@invite.example.test";
+    const workspaceInvite = await sendAndTake(workspacePath, email, "viewer");
+    const digest = newSessionToken();
+    const invitation = (await control.query("select token_digest from control.invitations where id = $1", [workspaceInvite.id])).rows[0];
+    assert.match(invitation.token_digest, /^[a-f0-9]{64}$/);
+    assert.notEqual(invitation.token_digest, workspaceInvite.token);
+    assert.deepEqual((await send(workspacePath, email, "editor")).body, { status: "accepted" });
+    assert.deepEqual(local.take(), []);
+    assert.equal((await manage(workspacePath, workspaceInvite, "resend")).status, 429);
+    assert.equal((await manage(orgPath + "/workspaces/" + otherWorkspace, workspaceInvite, "revoke")).status, 404);
+    assert.equal((await manage("/organizations/" + otherOrg, workspaceInvite, "revoke", outsider)).status, 404);
+    assert.equal((await call(invitePath(workspacePath), { actor: outsider })).status, 404);
+    await unavailable(workspaceInvite, outsider);
+    await unavailable(digest, outsider);
+
+    const registration = { email, password: "local fixture passphrase" };
+    assert.equal((await call("/auth/register", { actor: {}, method: "POST", body: registration })).status, 202);
+    const login = await call("/auth/login", { actor: {}, method: "POST", body: registration });
+    assert.equal(login.status, 204);
+    const credential = (await control.query("select actor_id, verified_email from control.auth_credentials where email = $1", [email])).rows[0];
+    assert.equal(credential.verified_email, null);
+    const newcomer = { id: credential.actor_id, cookie: login.cookie };
+    const runtime = await connect(url(controlDb, roles[1]));
+    await assert.rejects(runtime.query("update control.auth_credentials set verified_email = email"), { code: "42501" });
+    await assert.rejects(runtime.query("select token_digest from control.invitations"), { code: "42501" });
+    await unavailable(workspaceInvite, newcomer);
+    // A trusted verifier is represented by an owner fixture. Registration and invitation acceptance cannot set this marker.
+    await control.query("update control.auth_credentials set verified_email = email where actor_id = $1", [newcomer.id]);
+
+    await control.query("alter table control.tenant_audit_events add constraint fixture_no_accept " +
+      "check (event <> 'invitation_accepted') not valid");
+    try {
+      assert.equal((await accept(workspaceInvite, newcomer)).status, 500);
+      assert.equal((await control.query("select 1 from control.organization_memberships where organization_id = $1 and actor_id = $2",
+        [org, newcomer.id])).rowCount, 0);
+      assert.equal((await control.query("select accepted_at from control.invitations where id = $1",
+        [workspaceInvite.id])).rows[0].accepted_at, null);
+    } finally {
+      await control.query("alter table control.tenant_audit_events drop constraint fixture_no_accept");
+    }
+
+    const accepted = await Promise.all([accept(workspaceInvite, newcomer, 0), accept(workspaceInvite, newcomer, 1)]);
+    assert.deepEqual(accepted.map(({ status }) => status), [204, 204]);
+    await unavailable(workspaceInvite, outsider);
+    const audit = (await control.query("select event, request_id from control.tenant_audit_events where invitation_id = $1",
+      [workspaceInvite.id])).rows;
+    assert.deepEqual(audit.map(({ event }) => event).sort(), ["invitation_accepted", "invitation_created"]);
+    assert.ok(accepted.some(({ request }) => request === audit.find(({ event }) => event === "invitation_accepted").request_id));
+
+    const digestFor = (actor) => readSessionDigest(actor.cookie);
+    const scope = { organizationId: org, workspaceId: workspace };
+    const access = (actor, target = scope, mode = AccessMode.CONSISTENT_READ) =>
+      alternate.transactionForSession(digestFor(actor), target, mode, async () => true);
+    assert.equal(await access(newcomer), true);
+    await assert.rejects(access(newcomer, { ...scope, workspaceId: otherWorkspace }), { category: "permission" });
+    await assert.rejects(access(newcomer, scope, AccessMode.WRITE), { category: "permission" });
+    assert.deepEqual(new Set((await call(workspacePath + "/memberships")).body.items.map(({ role }) => role)), new Set(["owner", "viewer"]));
+    assert.equal((await change(workspacePath, newcomer.id, "editor", newcomer)).status, 403);
+    assert.equal((await change(orgPath, newcomer.id, "owner", newcomer)).status, 403);
+    assert.equal((await change(workspacePath, newcomer.id, "editor")).status, 204);
+    assert.equal(await access(newcomer, scope, AccessMode.WRITE), true);
+    assert.equal((await change(workspacePath, newcomer.id, null)).status, 204);
+    assert.equal((await accept(workspaceInvite, newcomer)).status, 204);
+    await assert.rejects(access(newcomer), { category: "permission" });
+    assert.equal((await send(workspacePath, email, "editor")).status, 202);
+    assert.deepEqual(local.take(), []);
+    await control.query("update control.invitations set sent_at = now() - interval '16 minutes' where id = $1", [workspaceInvite.id]);
+
+    const adminInvite = await sendAndTake(orgPath, "admin@invite.example.test", "admin");
+    assert.equal((await accept(adminInvite, adminActor)).status, 204);
+    assert.equal((await send(orgPath, "blocked@invite.example.test", "admin", adminActor)).status, 403);
+    assert.equal((await change(orgPath, adminActor.id, "owner", adminActor)).status, 403);
+    assert.equal((await change(orgPath, owner.id, null)).status, 409);
+
+    const expiring = await sendAndTake(workspacePath, email, "editor");
+    await control.query("update control.invitations set sent_at = now() - interval '49 hours', expires_at = now() - interval '1 minute' where id = $1", [expiring.id]);
+    assert.equal((await call(invitePath(workspacePath))).body.items.find(({ id }) => id === expiring.id).status, "expired");
+    await unavailable(expiring, newcomer);
+    assert.equal((await manage(workspacePath, expiring, "resend")).status, 202);
+    const [replacement] = local.take();
+    await unavailable(expiring, newcomer);
+    assert.equal((await accept(replacement, newcomer)).status, 204);
+    assert.equal(await access(newcomer, scope, AccessMode.WRITE), true);
+
+    const pending = await sendAndTake(orgPath + "/workspaces/" + otherWorkspace, email, "viewer", adminActor);
+    assert.equal((await change(orgPath, adminActor.id, "member")).status, 204);
+    await unavailable(pending, newcomer);
+    assert.equal((await manage(orgPath + "/workspaces/" + otherWorkspace, pending, "revoke")).status, 204);
+    await unavailable(pending, newcomer);
+
+    assert.equal((await change(orgPath, newcomer.id, null)).status, 204);
+    await assert.rejects(access(newcomer), { category: "permission" });
+    assert.equal((await accept(replacement, newcomer)).status, 204);
+    await assert.rejects(access(newcomer), { category: "permission" });
+    const organizationInvite = await sendAndTake(orgPath, email, "member");
+    assert.equal((await accept(organizationInvite, newcomer)).status, 204);
+    assert.equal((await send(orgPath, email, "member")).status, 429);
+    await assert.rejects(access(newcomer), { category: "permission" });
+    assert.equal((await change(orgPath, adminActor.id, "owner")).status, 204);
+    const removals = await Promise.all([change(orgPath, owner.id, null, owner, 0),
+      change(orgPath, adminActor.id, null, adminActor, 1)]);
+    assert.deepEqual(removals.map(({ status }) => status).sort(), [204, 409]);
+    assert.equal((await control.query("select 1 from control.organization_memberships where organization_id = $1 and role = 'owner' and revoked_at is null",
+      [org])).rowCount, 1);
   });
 
   await t.test("enforces PostgreSQL RLS, workspace keys, non-owner grants, and pool context cleanup", async () => {
