@@ -36,6 +36,8 @@ test("rejects missing, invalid and forged tenant context before connecting", asy
   for (const invalid of [undefined, {}, { organizationId: "spoofed" }]) {
     await assert.rejects(router.transaction(invalid, AccessMode.WRITE, () => assert.fail()), { category: "tenant_context" });
   }
+  await assert.rejects(router.transactionForActor({ actorId: "spoofed" }, AccessMode.WRITE, () => assert.fail()),
+    { category: "tenant_context" });
   assert.throws(() => tenantContextFromAuthorization({ actorId: "invalid" }), { category: "tenant_context" });
 });
 
@@ -88,7 +90,7 @@ test("maintains the pool cache bound across an eviction, concurrent leases and s
 
 test("migration plans validate a contiguous ordered history", async (t) => {
   const control = await loadMigrationPlan("control");
-  assert.deepEqual(control.map(({ version }) => version), [1, 2]);
+  assert.deepEqual(control.map(({ version }) => version), [1, 2, 3]);
   assert.match(control[0].checksum, /^[\da-f]{64}$/);
   assert.deepEqual((await loadMigrationPlan("tenant")).map(({ version }) => version), [1, 2]);
   const invalid = await mkdtemp(join(tmpdir(), "f02-plan-"));

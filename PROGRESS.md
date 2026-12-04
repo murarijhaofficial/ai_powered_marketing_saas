@@ -157,3 +157,19 @@ Next F02 action is to verify a known tenant's route and cross-tenant row isolati
 ## 2026-12-04 · F03 entry check
 
 `verify-development` passed against the existing Neon development configuration. All four expected database and role mappings authenticated over TLS, both streams reported initialized, and both migrators retained `CREATE` on their own database. Both runtime roles still lack schema, public table, and temporary table creation privileges. The probe confirmed cross-database `CONNECT` remained denied and performed no database writes. F03 can proceed while the outstanding F02 hosted checks remain open.
+
+## 2026-12-04 · F03 workspace authorization milestone
+
+Added control migration `0003_workspace_authorization.sql` for actors, organization memberships, workspace grants, and a restricted permission check. The server-only router entry point checks the authenticated actor's current permissions on the control primary before creating a tenant context. Organization owners and admins have access within their organization. Members need a workspace grant, with reads for viewers and reads and writes for editors. The runtime can execute the permission check without direct access to the membership tables. F02 routing still accepts control schema version 2. The new authorization path requires version 3.
+
+Updated `packages/db/src/directory.ts`, `index.ts`, `router.ts`, `schema-version.ts`, and `tenant-context.ts`, the unit and PostgreSQL database tests, the migration runbook, `DECISIONS.md`, `TASKS.md`, and this log. The migration was exercised on disposable loopback PostgreSQL only. The Neon entry check was read-only.
+
+| Check | Actual result |
+| --- | --- |
+| `pnpm lint` and `pnpm typecheck` | Passed. |
+| `pnpm test` | Passed 10 unit and 4 HTTP integration tests. |
+| `pnpm test:postgres` | Passed 12 entries with zero skips on the disposable local primary and streaming standby. The new scenario verified viewer write denial, editor writes, cross-organization and sibling-workspace isolation, disabled actors, permission revocation and restoration, and the version 2 authorization gate. |
+| Control and tenant offline migration plans | Passed. Version 3 was added to control. The four existing migration checksums matched the prior checkpoint. |
+| `pnpm build` and `pnpm test:smoke` | Passed the workspace build and one Next.js smoke test. |
+
+Next F03 milestone is to connect a maintained authentication library and revocable sessions to the server-side actor identity. F03 remains open for authentication, organization and workspace management, invitations, audit logging, and account recovery. F02's outstanding hosted checks remain tracked in `TASKS.md`.

@@ -15,6 +15,8 @@ Plan reads files offline. Status reports applied and pending versions. Apply req
 
 The F02 binary requires schema version 2. Version 2 removes implicit `PUBLIC` privileges for future objects and grants the restricted shard reader scoped SELECT and route checks. Version 1 retains its original checksums. The runner maps the original version 1 grant recipients to the restricted logins when applying that version as `control_migrator` or `shard_migrator`. Existing local version 1 ledgers remain valid.
 
+F03 adds control migration version 3 for application actors and membership-based workspace authorization. Existing F02 routing accepts control versions 2 and 3, and the new server-side authorization path requires control version 3. The tenant stream remains at version 2. Review and apply control version 3 as a separate release step when enabling the F03 authorization path on a hosted database.
+
 For the initial Neon development shard, run the following from the repository root after building the database package. Use the direct hostname independently confirmed for the development branch. The initializer verifies all four connections and both migrators' ability to create schemas before applying either stream. It registers the shard as provisioning, applies the tenant stream with the same UUID, verifies both runtime schema checks, and activates the registry entry. Rerunning preserves the shard ID and endpoint reference.
 
 ```sh

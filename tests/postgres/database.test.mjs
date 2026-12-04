@@ -207,6 +207,59 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
       { category: "unavailable" });
   });
 
+  await t.test("F03 checks workspace access on the primary and observes revocations on the next transaction", async () => {
+    const actor = randomUUID();
+    const scope = { actorId: actor, organizationId: orgs[2], workspaceId: spaces[2] };
+    const sibling = { ...scope, workspaceId: spaces[3] };
+    const read = (target) => main.transactionForActor(target, AccessMode.CONSISTENT_READ, get);
+    const deny = (target, mode = AccessMode.CONSISTENT_READ) =>
+      assert.rejects(main.transactionForActor(target, mode, () => assert.fail("Denied callback ran")), { category: "permission" });
+    await control.query("insert into control.actors (id) values ($1)", [actor]);
+    await deny(scope);
+    await control.query("insert into control.organization_memberships values ($1, $2, 'member')", [scope.organizationId, actor]);
+    await deny(scope);
+    await assert.rejects(control.query("insert into control.workspace_memberships values ($1, $2, $3, 'viewer')",
+      [scope.organizationId, spaces[0], actor]), { code: "23503" });
+    await control.query("insert into control.workspace_memberships values ($1, $2, $3, 'viewer')",
+      [scope.organizationId, scope.workspaceId, actor]);
+    assert.deepEqual(await read(scope), { fixture: 2 });
+    assert.deepEqual(await main.transactionForActor(scope, AccessMode.EVENTUAL_READ, get), { fixture: 2 });
+    await deny(scope, AccessMode.WRITE);
+    await deny(sibling);
+    await deny({ ...scope, organizationId: orgs[0], workspaceId: spaces[0] });
+    await deny({ ...scope, organizationId: orgs[0] });
+    await deny({ ...scope, actorId: randomUUID() });
+
+    await control.query("update control.workspace_memberships set role = 'editor' where actor_id = $1", [actor]);
+    await main.transactionForActor(scope, AccessMode.WRITE, ({ settings }) => settings.replace({ updatedByEditor: true }));
+    assert.deepEqual(await read(scope), { updatedByEditor: true });
+    await control.query("update control.workspace_memberships set revoked_at = clock_timestamp() where actor_id = $1", [actor]);
+    await deny(scope);
+    await control.query("update control.organization_memberships set role = 'admin' where actor_id = $1", [actor]);
+    assert.deepEqual(await read(sibling), { fixture: 3 });
+    await control.query("update control.organization_memberships set revoked_at = clock_timestamp() where actor_id = $1", [actor]);
+    await deny(sibling);
+    await control.query("update control.organization_memberships set revoked_at = null where actor_id = $1", [actor]);
+    assert.deepEqual(await read(sibling), { fixture: 3 });
+    await control.query("update control.actors set disabled_at = clock_timestamp() where id = $1", [actor]);
+    await deny(sibling);
+
+    const runtime = await connect(url(controlDb, roles[1]));
+    await assert.rejects(runtime.query("select * from control.organization_memberships"), { code: "42501" });
+    await assert.rejects(runtime.query("update control.workspace_memberships set role = 'editor'"), { code: "42501" });
+
+    const ledger = (await control.query("delete from control_meta.migration_history where version = 3 returning version, name, checksum")).rows[0];
+    assert.ok(ledger);
+    try {
+      assert.equal(await main.check(), true);
+      assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
+      await assert.rejects(read(scope), { category: "schema_version" });
+    } finally {
+      await control.query("insert into control_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
+        [ledger.version, ledger.name, ledger.checksum]);
+    }
+  });
+
   await t.test("enforces PostgreSQL RLS, workspace keys, non-owner grants, and pool context cleanup", async () => {
     // One pool slot guarantees that subsequent transactions reuse the same backend.
     const pool = new Pool({ connectionString: url(shardA, roles[3]), max: 1 });

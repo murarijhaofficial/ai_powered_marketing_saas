@@ -3,7 +3,9 @@ import type { DatabaseSession } from "./connection.ts";
 import { databaseRoles, shardReader } from "./database-roles.ts";
 import { failure } from "./errors.ts";
 
-export const schemaVersion = { control: 2, tenant: 2 } as const;
+export const workspaceAuthorizationVersion = 3;
+export const schemaVersion = { control: workspaceAuthorizationVersion, tenant: 2 } as const;
+const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 
 export async function requireRuntimeSchema(db: DatabaseSession, stream: MigrationStream, replica = false) {
@@ -23,7 +25,8 @@ export async function requireRuntimeSchema(db: DatabaseSession, stream: Migratio
     ? sql`select max(version) as version from control_meta.migration_history`
     : sql`select max(version) as version from tenant_meta.migration_history`;
   const result = await db.execute<{ version: number | null }>(history);
-  if (result.rows[0]?.version !== schemaVersion[stream]) throw failure("schema_version");
+  const version = result.rows[0]?.version;
+  if (version == null || version < minimumRuntimeVersion || version > schemaVersion[stream]) throw failure("schema_version");
   if (stream === "tenant") {
     const policy = await db.execute<{ enforced: boolean }>(sql`
       select count(*) = 2 and bool_and(relrowsecurity and relforcerowsecurity
@@ -33,4 +36,5 @@ export async function requireRuntimeSchema(db: DatabaseSession, stream: Migratio
       where oid in ('tenant.workspaces'::regclass, 'tenant.workspace_settings'::regclass)`);
     if (!policy.rows[0]?.enforced) throw failure("permission");
   }
+  return version;
 }

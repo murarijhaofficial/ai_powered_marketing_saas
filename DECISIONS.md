@@ -16,3 +16,11 @@ Codex and ChatGPT hand off work against a GitHub branch and commit. The six root
 - **Task** F02
 
 Application processes use pooled restricted runtime logins. The migration process loads direct migrator credentials from a separate ignored file and verifies the confirmed development endpoint before apply. The control database stores shard endpoint references. This keeps credentials out of the routing directory and confines schema creation to the migrators. See the [migration runbook](docs/DATABASE-MIGRATIONS.md) and [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create).
+
+## D-003 · Check workspace permissions on the control primary
+
+- **Date** 2026-12-04
+- **Status** Accepted
+- **Task** F03
+
+The router's server entry point takes the actor ID supplied by authentication, reads current permissions on the control primary, then binds the authorized workspace to the shard operation. Active organization owners and admins can access that organization's workspaces. Members need an active workspace grant. Viewers can read and editors can read or write. A disabled actor or revoked organization membership denies access, and each new transaction checks again. The control runtime has permission to execute the authorization query. The migrator owns the identity and membership tables.

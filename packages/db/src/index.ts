@@ -2,5 +2,5 @@ export { createDatabase, createPrimaryConnection, createReplicaConnection } from
 export { databaseError, DatabaseFailure } from "./errors.ts";
 export { AccessMode, createTenantRouter } from "./router.ts";
 export { tenantContextFromAuthorization } from "./tenant-context.ts";
-export type { TenantContext } from "./tenant-context.ts";
+export type { TenantContext, WorkspaceScope } from "./tenant-context.ts";
 export type { JsonObject, WorkspaceSettings } from "./workspace-settings.ts";

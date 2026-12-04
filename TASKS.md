@@ -1,7 +1,7 @@
 # Sequential implementation backlog
 - [x] F01 Bootstrap pnpm workspace, Next.js web, Express API, worker skeleton, strict TS, env validation, lint/test/build, CI, health endpoints. No feature integrations. Verify clean install and all checks.
 - [ ] F02 Database foundation, control-plane directory, shard and access-mode routing, tenant context and RLS, migrations, resilience, tests and database runbooks (F02.1–F02.9). Local PostgreSQL verification passed. Both Neon development streams are applied, the first shard is active, and [B-001](BLOCKERS.md#b-001--neon-development-migrators-lack-create) is resolved. Known-tenant routing and cross-tenant row isolation with live fixtures, plus a direct Neon reader login test, remain unverified. See [F02 progress](PROGRESS.md#2026-12-04--f02-neon-development-initialization).
-- [ ] F03 Authentication, organizations, workspaces, invitations, RBAC, audit, isolation and recovery tests.
+- [ ] F03 Authentication, organizations, workspaces, invitations, RBAC, audit, isolation and recovery tests. In progress with the control-plane workspace authorization milestone. Next milestone is maintained authentication and revocable sessions for the server-side actor identity. Organization and workspace management, invitations, audit logging, and account recovery remain pending.
 - [ ] F04 App shell, responsive navigation, workspace switcher, accessible forms and error states; no fake metrics.
 - [ ] F05 Durable jobs/outbox, webhook ingress, dedupe, retries, dead-letter and worker recovery tests.
 - [ ] F06 Provider registry, credential encryption, OAuth transactions, capabilities, Meta adapter; verify official docs and approvals before enabling.
