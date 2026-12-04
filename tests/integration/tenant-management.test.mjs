@@ -14,11 +14,13 @@ test("tenant HTTP routes bind mutations to the session, strict bodies and idempo
   const id = randomUUID();
   const key = randomUUID();
   const callArgs = [];
+  const actor = randomUUID();
+  const auth = { actor: async () => actor, allowAttempt: async () => true };
   const store = { createOrganization: async (...args) => {
     callArgs.push(args);
     return { id, name: args[2], role: "owner" };
   } };
-  const base = await listen(t, createServer(createApp(async () => true, { config, store: {} }, store)));
+  const base = await listen(t, createServer(createApp(async () => true, { config, store: auth }, store)));
   const path = base + "/v1/organizations";
   const headers = { Cookie: `${sessionCookie}=${session.token}`, Origin: config.AUTH_ORIGIN,
     "X-CSRF-Protection": "1", "Content-Type": "application/json", "Idempotency-Key": key };
@@ -42,6 +44,39 @@ test("tenant HTTP routes bind mutations to the session, strict bodies and idempo
   assert.equal(created.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await created.json(), { id, name: "Studio", role: "owner" });
   assert.deepEqual(callArgs[0], [session.digest, key, "Studio", created.headers.get("X-Request-Id")]);
+});
+
+test("provisioning throttles by authenticated actor across session rotation", async (t) => {
+  const actor = randomUUID();
+  const sessions = [newSessionToken(), newSessionToken()];
+  const attempts = [];
+  const auth = {
+    actor: async (digest) => sessions.some((session) => session.digest === digest) ? actor : null,
+    allowAttempt: async (...args) => { attempts.push(args); return false; },
+  };
+  const management = {
+    createOrganization: () => assert.fail("Limited request reached provisioning"),
+    createWorkspace: () => assert.fail("Limited request reached provisioning"),
+  };
+  const base = await listen(t, createServer(createApp(async () => true, { config, store: auth }, management)));
+  const create = (session, path = "/v1/organizations") => fetch(base + path, {
+    method: "POST",
+    headers: { Cookie: `${sessionCookie}=${session.token}`, Origin: config.AUTH_ORIGIN, "X-CSRF-Protection": "1",
+      "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+    body: JSON.stringify({ name: "Studio" }),
+  });
+  assert.equal((await create(newSessionToken())).status, 401);
+  assert.equal(attempts.length, 0);
+  for (const session of sessions) {
+    const response = await create(session);
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("Retry-After"), "900");
+  }
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.equal(attempts[0][2], 10);
+  assert.equal((await create(sessions[0], "/v1/organizations/" + randomUUID() + "/workspaces")).status, 429);
+  assert.notEqual(attempts[2][1], attempts[0][1]);
+  assert.equal(attempts[2][2], 30);
 });
 
 test("tenant HTTP maps conflicts, revoked sessions, inaccessible resources and retryable failures", async (t) => {

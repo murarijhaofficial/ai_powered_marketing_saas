@@ -20,6 +20,7 @@ export async function requireRuntimeSchema(db: DatabaseSession, stream: Migratio
     select current_user in (${legacy.runtime}, ${restricted.runtime}, ${reader}) and session_user = current_user
       and not rolsuper and not rolbypassrls and not rolcreaterole and not rolcreatedb and not rolreplication
       and not has_database_privilege(current_database(), 'CREATE')
+      and not has_database_privilege(current_database(), 'TEMP')
       and not coalesce(has_schema_privilege(to_regnamespace('public'), 'CREATE'), false)
       and not exists (select 1 from pg_roles parent where parent.oid <> r.oid
         and pg_has_role(r.oid, parent.oid, 'MEMBER')) as allowed

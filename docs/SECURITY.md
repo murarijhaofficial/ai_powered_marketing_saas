@@ -3,7 +3,7 @@ Threat model: cross-tenant access, account takeover, OAuth theft, webhook forger
 
 ## Password authentication and sessions
 
-Set `AUTH_ORIGIN` to the exact browser origin and `AUTH_RATE_LIMIT_KEY` to a shared, randomly generated 32-byte hex key to enable auth on the API. Use HTTPS on the web and API under the same site or serve the API through the browser's origin. Browser calls include credentials. If a managed proxy supplies the client address, configure only its trusted forwarding IPs in `AUTH_TRUSTED_PROXIES`. The default uses the socket peer.
+Set `AUTH_ORIGIN` to the exact browser origin and `AUTH_RATE_LIMIT_KEY` to a shared, randomly generated 32-byte hex key to enable auth on the API. Use HTTPS on the web and API under the same site or serve the API through the browser's origin. Browser calls include credentials. If a managed proxy supplies the client address, configure only its trusted forwarding IPs in `AUTH_TRUSTED_PROXIES` and verify the ingress sanitizes client-supplied forwarding headers. The default uses the socket peer. Address limits group IPv6 clients by /64 and count IPv4-mapped addresses in their IPv4 bucket. [Express proxy configuration](https://expressjs.com/en/guide/behind-proxies/)
 
 All auth endpoints live under `/v1/auth`. POSTs require the configured `Origin` and `X-CSRF-Protection: 1`. The two credential endpoints accept JSON with `email` and `password`.
 
@@ -20,7 +20,11 @@ The API hashes passwords with Node's asynchronous scrypt and a random salt. It a
 
 The `__Host-session` cookie is Secure, HttpOnly, SameSite=Lax and host-only. The control primary stores only the SHA-256 digest of a 256-bit random token. Use `/rotate` before the 30-minute session expiry to extend it up to the original 12-hour deadline. Workspace handlers pass the cookie digest to `transactionForSession`, which resolves the actor and verifies workspace permissions on the control primary before routing to the existing tenant transaction and RLS checks.
 
-The restricted runtime can execute the auth routines and cannot directly query or modify the auth tables. Authentication audit rows record the event, timestamp, optional actor ID and server-generated request ID. The control owner should periodically prune expired sessions and rate windows older than the previous 15-minute window, and apply the approved retention policy to audit events. MFA remains a public-launch requirement.
+The restricted runtime can execute the auth routines and cannot directly query or modify the auth tables. Authentication audit rows record the event, timestamp, optional actor ID and server-generated request ID. The control owner should periodically prune expired sessions and rate windows older than the previous 15-minute window, and apply the approved retention policy to audit events. Keep request bodies, cookies, forwarding headers containing personal data, and PostgreSQL bind values out of routine logs across the proxy, API and database.
+
+### MFA and public launch
+
+The F03 identity flows use password authentication and verified email for invitation acceptance. The security baseline requires MFA before public launch. F03.6 defers MFA to that release gate under [D-008](../DECISIONS.md#d-008--require-mfa-before-public-identity-launch). The launch implementation must require recent authentication for enrollment, recovery-code regeneration and disablement. Password-only MFA challenges must be denied on every protected route until the second factor succeeds. The launch review must verify replay protection, session revocation, secret storage and recovery that preserves the second factor.
 
 ## Email verification and account recovery
 
@@ -53,6 +57,8 @@ Use the session cookie on all routes. POST and PATCH require the configured orig
 
 Lists accept an optional `after` UUID and return up to 100 `items` and a `nextCursor`. Successful creates, including retries, return `201` and a resource URL in `Location`. Missing or inaccessible resources return `404`. An active member who lacks management rights receives `403`. The switch selection is a session preference. Every tenant operation still goes through session authorization, the shard routing fence and RLS.
 
+Provisioning shares PostgreSQL limits across API instances for each 15-minute window. Each source address can make 60 requests per create endpoint. Each authenticated actor can make 10 organization create requests and 30 workspace create requests. Retries count toward the limits, including requests with a previously used key. On `429`, wait for `Retry-After` and reuse the original key and name.
+
 An organization reservation commits its owner, paused assignment and audit entry in one control transaction. New assignments prefer the active shard with the fewest assignments among configured primaries that pass the live checks. A separate shard transaction creates the organization route or workspace. The control primary publishes the matching reservation after that commit. Unpublished resources stay hidden. Control records progress as `pending`, `failed` or `ready` and audits reservations, recorded failures, publication, role changes, renames and workspace switches.
 
 On `503`, retry the create with the same session actor, key and name after `Retry-After`. A failed shard call records `failed` when the control primary is reachable. If the shard commits but publication fails, the control row can remain `pending`. Both cases reuse the original resource ID and check the assigned route before publishing. An already committed shard row is safe to replay. If retries continue to fail, use the request ID and tenant audit to locate the reservation, confirm its shard identity and routing version, and restore the assigned primary before retrying. Keep a pending organization's assignment paused until publication succeeds.
@@ -78,3 +84,16 @@ New users register and sign in using the existing auth routes. Existing users si
 The control primary stores SHA-256 digests of 256-bit random tokens that expire after 48 hours. Resending invalidates the previous token immediately. Issuance does not look up the recipient's account. Shared PostgreSQL counters limit send and redemption attempts by source address and sending by actor, organization and recipient within an organization. Duplicate creation observes the same per-scope recipient cooldown. Acceptance and its audit event commit with the membership changes. A retry never recreates grants removed after redemption.
 
 The delivery interface passes the token to an in-process adapter only after the control transaction commits. Tests inject a local adapter with no network or HTTP inbox. A server without an injected adapter returns `503` for create and resend. If a delivery call fails after commit, an authorized manager can use the invitation list to find the entry and resend once the cooldown passes.
+
+## F03.6 review findings
+
+| Severity and state | Finding and disposition |
+| --- | --- |
+| High · Fixed | Identity and invitation source throttles counted individual IPv6 addresses. They now share a canonical source bucket for an IPv6 /64 or IPv4 address. |
+| High · Fixed | Organization and workspace creation had no shared request ceiling. The API now throttles by source and authenticated actor before starting provisioning. Database authorization remains mandatory for the request itself. |
+| Medium · Fixed | The runtime schema check accepted logins with database TEMP privilege. It now rejects those grants on both streams. Privileged routines qualify application relations and pin their search path. Keep explicit EXECUTE grants and schema ownership under review after grants or restore. [PostgreSQL privileged function guidance](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY) |
+| High · Open for public launch | Password-only sessions remain susceptible to credential theft. MFA, supported recovery and recent authentication are public-launch requirements. |
+| Medium · Open for hosted release | Generic registration, login and recovery responses reduce account enumeration. Known and unknown account database paths still do different work, and deliberate account throttling can delay legitimate users. Provider failure and latency are kept out of the recovery response. Validate timing and traffic behavior under realistic hosted load before public enablement. |
+| Medium · Operational | Application limits and bounded pool queues constrain individual sources and actors. Public ingress still needs aggregate abuse protection, monitoring and retention for rate limits and audit events. Database operator actions that disable an actor must preserve an active owner for every affected organization. |
+
+The local review covered fresh session issuance, rotation, absolute and idle expiration, revocation, cookie scope, exact-origin CSRF and CORS, scope binding on the control primary, invitation and account-proof consumption, concurrent membership mutations, SQL binding, routine grants, shard context cleanup and application log redaction. Hosted ingress, provider delivery, database role behavior on live fixtures and provider log configuration require separate evidence.

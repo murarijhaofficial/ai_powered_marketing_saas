@@ -56,3 +56,11 @@ Invitation and membership mutations share the organization lock used by existing
 - **Task** F03.5
 
 Verification uses the current session and an email token tied to the same actor and address. Password recovery uses possession of a purpose-bound email token and preserves the verification state. Both workflows lock the actor on the control primary and recheck the proof before writing. Password reset consumes the proof, invalidates pending verification and revokes all sessions in the transaction that writes the new password and its audit event. Invitation and account emails share an injected delivery interface. The hosted server entry point has no configured adapter. [Email verification and recovery](docs/SECURITY.md#email-verification-and-account-recovery)
+
+## D-008 · Require MFA before public identity launch
+
+- **Date** 2026-12-04
+- **Status** Accepted
+- **Task** F03.6
+
+The approved F03 backlog covers password authentication, sessions, authorization, email verification and recovery. The security baseline requires MFA at public launch. Keep MFA implementation at that gate and keep current identity use restricted to development. Public identity enablement requires a maintained implementation, recent authentication for factor management, a protected pending challenge, replay-resistant verification, single-use recovery and tested session revocation. [Security baseline](docs/SECURITY.md#mfa-and-public-launch)

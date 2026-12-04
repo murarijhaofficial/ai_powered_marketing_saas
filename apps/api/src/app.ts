@@ -36,7 +36,7 @@ export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOpti
   if (auth) {
     if (auth.config.AUTH_TRUSTED_PROXIES) app.set("trust proxy", auth.config.AUTH_TRUSTED_PROXIES);
     app.use("/v1/auth", createAuthRouter(auth, email));
-    if (management) app.use("/v1", createTenantManagementRouter(auth.config, management, email));
+    if (management) app.use("/v1", createTenantManagementRouter(auth, management, email));
   }
 
   app.use((_request, response) => {

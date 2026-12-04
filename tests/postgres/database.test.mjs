@@ -15,7 +15,7 @@ import {
   AccessMode, createPrimaryConnection, createTenantRouter, databaseError, tenantContextFromAuthorization,
 } from "../../packages/db/dist/index.js";
 import { checkDevelopmentDatabases, initializeDevelopmentShard } from "../../packages/db/dist/development-shard.js";
-import { migrate } from "../../packages/db/dist/migrations.js";
+import { loadMigrationPlan, migrate } from "../../packages/db/dist/migrations.js";
 import { listen } from "../http.mjs";
 
 const requireDb = createRequire(new URL("../../packages/db/package.json", import.meta.url));
@@ -34,6 +34,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   const standbyUrl = process.env.TEST_DATABASE_REPLICA_URL ? localUrl("TEST_DATABASE_REPLICA_URL") : undefined;
   const name = "f02_" + randomBytes(6).toString("hex");
   const controlDb = name + "_control";
+  const upgradeDb = name + "_upgrade";
   const shardA = name + "_a";
   const shardB = name + "_b";
   const shardIds = [randomUUID(), randomUUID()];
@@ -62,7 +63,8 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${passwords.get(role)}'`);
     installedRoles.push(role);
   }
-  for (const [db, allowed] of [[controlDb, roles.slice(0, 2)], [shardA, roles.slice(2)], [shardB, roles.slice(2)]]) {
+  for (const [db, allowed] of [[controlDb, roles.slice(0, 2)], [upgradeDb, roles.slice(0, 2)],
+    [shardA, roles.slice(2)], [shardB, roles.slice(2)]]) {
     await admin.query(`CREATE DATABASE "${db}"`);
     dbs.push(db);
     await admin.query(`REVOKE CONNECT, TEMP ON DATABASE "${db}" FROM PUBLIC`);
@@ -133,11 +135,47 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     }
     assert.equal((await migrate("control", "apply", migrationEnv))[0].status, "applied");
     assert.equal((await migrate("control", "apply", migrationEnv))[0].status, "applied");
-    for (const [index, db] of [shardA, shardB].entries()) {
-      assert.equal((await migrate("tenant", "apply", tenantEnv(db), shardIds[index]))[0].status, "applied");
-      assert.equal((await migrate("tenant", "status", tenantEnv(db), shardIds[index]))[0].status, "applied");
-    }
+    assert.ok((await migrate("tenant", "apply", tenantEnv(shardA), shardIds[0])).every(({ status }) => status === "applied"));
+    assert.ok((await migrate("tenant", "status", tenantEnv(shardA), shardIds[0])).every(({ status }) => status === "applied"));
     await assert.rejects(migrate("tenant", "status", tenantEnv(shardA), shardIds[1]), { category: "stale_route" });
+  });
+
+  await t.test("upgrades both F02 ledgers and preserves existing control and shard data", async () => {
+    const oldControl = await connect(url(upgradeDb, roles[0]));
+    const oldTenant = await connect(url(shardB, roles[2]));
+    const org = randomUUID();
+    const workspace = randomUUID();
+    const upgradeEnv = { ...migrationEnv, DB_CONTROL_DIRECT_URL: url(upgradeDb, roles[0]) };
+    for (const [stream, owner, originalRole, runtimeRole] of [
+      ["control", oldControl, "marketing_directory_runtime", roles[1]],
+      ["tenant", oldTenant, "marketing_tenant_runtime", roles[3]],
+    ]) {
+      const metadata = stream + "_meta";
+      // Reconstruct the F02 deployment from its immutable SQL before invoking the current runner.
+      await owner.query(`create schema ${metadata}; revoke all on schema ${metadata} from public;
+        create table ${metadata}.migration_history (version integer primary key check (version > 0),
+          name text not null unique, checksum text not null, applied_at timestamptz not null default clock_timestamp())`);
+      for (const migration of (await loadMigrationPlan(stream)).slice(0, 2)) {
+        await owner.query(migration.sql.replaceAll(` TO ${originalRole};`, ` TO ${runtimeRole};`));
+        await owner.query(`insert into ${metadata}.migration_history (version, name, checksum) values ($1, $2, $3)`,
+          [migration.version, migration.name, migration.checksum]);
+      }
+    }
+    await oldControl.query("insert into control.organizations (id, name) values ($1, 'Before upgrade')", [org]);
+    await oldControl.query("insert into control.workspaces (organization_id, id, name) values ($1, $2, 'Before upgrade')", [org, workspace]);
+    await oldTenant.query("insert into tenant.shard_identity (shard_id) values ($1)", [shardIds[1]]);
+    await oldTenant.query("insert into tenant.organization_routes values ($1, 1, true)", [org]);
+    for (const [stream, settings, shardId] of [["control", upgradeEnv], ["tenant", tenantEnv(shardB), shardIds[1]]]) {
+      const before = await migrate(stream, "status", settings, shardId);
+      assert.deepEqual(before.filter(({ status }) => status === "applied").map(({ version }) => version), [1, 2]);
+      const applied = await migrate(stream, "apply", settings, shardId);
+      assert.deepEqual(applied, before.map((entry) => ({ ...entry, status: "applied" })));
+      assert.deepEqual(await migrate(stream, "apply", settings, shardId), applied);
+    }
+    assert.deepEqual((await oldControl.query("select name, provisioning_state from control.workspaces where id = $1", [workspace])).rows,
+      [{ name: "Before upgrade", provisioning_state: "ready" }]);
+    assert.equal((await oldTenant.query("select routing_version from tenant.organization_routes where organization_id = $1", [org]))
+      .rows[0].routing_version, 1);
   });
 
   const replicaRef = "DB_SHARD_A_REPLICA_URL";
@@ -1009,6 +1047,14 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     } finally {
       await reader.query("ROLLBACK");
     }
+
+    await admin.query(`grant temp on database "${controlDb}" to control_runtime`);
+    try {
+      assert.equal(await main.auth.check(), false);
+    } finally {
+      await admin.query(`revoke temp on database "${controlDb}" from control_runtime`);
+    }
+    assert.equal(await main.auth.check(), true);
   });
 
   await t.test("enforces the transaction statement timeout and closes the pool", async () => {

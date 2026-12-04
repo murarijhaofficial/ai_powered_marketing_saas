@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import type { readAuthEnv } from "@marketing/config";
 import { databaseError } from "@marketing/db";
 import type { AuthStore } from "@marketing/db";
@@ -8,7 +7,9 @@ import {
   hashPassword, newOpaqueToken, newSessionToken, readCredentials, readEmail, readPassword,
   readSessionDigest, readTokenDigest, sessionCookie, verifyPassword,
 } from "./auth-crypto.ts";
-import { browserAccess, error, handleBodyError, jsonBody, requestId, unauthenticated } from "./http-security.ts";
+import {
+  browserAccess, error, handleBodyError, jsonBody, rateLimitBuckets, rateLimited, requestId, unauthenticated,
+} from "./http-security.ts";
 import { readField } from "./tenant-input.ts";
 import type { TransactionalEmail } from "./transactional-email.ts";
 
@@ -16,11 +17,6 @@ export type AuthOptions = { config: NonNullable<ReturnType<typeof readAuthEnv>>;
 const cookieOptions: CookieOptions = { httpOnly: true, secure: true, sameSite: "lax", path: "/" };
 const passwordWorkLimit = 2;
 let activePasswordWork = 0;
-
-function rateLimited(response: Response, retryAfter: number) {
-  response.set("Retry-After", String(retryAfter));
-  error(response, 429, "RATE_LIMITED", "Try again later.");
-}
 
 export function readPasswordReset(body: unknown) {
   if (!body || typeof body !== "object" || Object.keys(body).length !== 2 ||
@@ -32,14 +28,12 @@ export function readPasswordReset(body: unknown) {
 
 export function createAuthRouter({ config, store }: AuthOptions, delivery?: TransactionalEmail): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
-  const rateKey = Buffer.from(config.AUTH_RATE_LIMIT_KEY, "hex");
+  const buckets = rateLimitBuckets(config.AUTH_RATE_LIMIT_KEY);
 
   router.use(browserAccess(config.AUTH_ORIGIN, "GET, POST"));
 
   function attempt(request: Request, action: string, subject: string, ceiling?: number) {
-    const address = request.ip ?? request.socket.remoteAddress ?? "unknown";
-    const limitKey = (bucket: string) => createHmac("sha256", rateKey).update(`${action}:${bucket}`).digest("hex");
-    const keys = [limitKey(`ip:${address}`), limitKey(subject)] as const;
+    const keys = [buckets.address(action, request), buckets.subject(action, subject)] as const;
     return ceiling === undefined ? store.allowAttempt(...keys) : store.allowAttempt(...keys, ceiling);
   }
 

@@ -4,7 +4,9 @@ import type { DatabaseFailure, TenantManagement } from "@marketing/db";
 import express from "express";
 import type { ErrorRequestHandler, Request, Response, Router } from "express";
 import { readSessionDigest } from "./auth-crypto.ts";
-import { browserAccess, error, handleBodyError, jsonBody, requestId, unauthenticated } from "./http-security.ts";
+import {
+  browserAccess, error, handleBodyError, jsonBody, rateLimitBuckets, rateLimited, requestId, unauthenticated,
+} from "./http-security.ts";
 import { page, readId, readMembershipRole, readName } from "./tenant-input.ts";
 import type { AuthOptions } from "./auth.ts";
 import type { TransactionalEmail } from "./transactional-email.ts";
@@ -43,9 +45,10 @@ function digest(response: Response): string {
   return response.locals.sessionDigest as string;
 }
 
-export function createTenantManagementRouter(config: AuthOptions["config"], store: TenantManagement,
+export function createTenantManagementRouter({ config, store: auth }: AuthOptions, store: TenantManagement,
   delivery?: TransactionalEmail): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
+  const buckets = rateLimitBuckets(config.AUTH_RATE_LIMIT_KEY);
   router.use(["/organizations", "/workspace-context", "/invitations"], browserAccess(config.AUTH_ORIGIN,
     "GET, POST, PATCH", "Idempotency-Key"),
     (request, response, next) => {
@@ -61,6 +64,19 @@ export function createTenantManagementRouter(config: AuthOptions["config"], stor
   addOnboardingRoutes(router, store.onboarding, config.AUTH_RATE_LIMIT_KEY, organization, workspace, digest,
     listCursor, invalid, delivery);
 
+  async function allowProvision(request: Request, response: Response, scope: "organization" | "workspace") {
+    const actor = await auth.actor(digest(response));
+    if (!actor) {
+      unauthenticated(response);
+      return false;
+    }
+    const action = `provision:${scope}`;
+    const allowed = await auth.allowAttempt(buckets.address(action, request), buckets.subject(action, `actor:${actor}`),
+      scope === "organization" ? 10 : 30);
+    if (!allowed) rateLimited(response);
+    return allowed;
+  }
+
   router.get("/organizations", async (request, response) => {
     const after = listCursor(request);
     if (after === undefined) return invalid(response);
@@ -70,6 +86,7 @@ export function createTenantManagementRouter(config: AuthOptions["config"], stor
     const key = readId(request.get("Idempotency-Key"));
     const name = readName(request.body);
     if (!key || !name || !request.is("application/json")) return invalid(response);
+    if (!await allowProvision(request, response, "organization")) return;
     const created = await store.createOrganization(digest(response), key, name, requestId(response));
     response.location("/v1/organizations/" + created.id).status(201).json(created);
   });
@@ -103,6 +120,7 @@ export function createTenantManagementRouter(config: AuthOptions["config"], stor
     const key = readId(request.get("Idempotency-Key"));
     const name = readName(request.body);
     if (!id || !key || !name || !request.is("application/json")) return invalid(response);
+    if (!await allowProvision(request, response, "workspace")) return;
     const created = await store.createWorkspace(digest(response), id, key, name, requestId(response));
     response.location("/v1/organizations/" + id + "/workspaces/" + created.id).status(201).json(created);
   });

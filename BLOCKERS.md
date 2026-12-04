@@ -19,3 +19,16 @@ Keep one entry per blocker. Use a stable ID and a status of Open or Resolved. Re
 GRANT CREATE ON DATABASE marketing_control TO control_migrator;
 GRANT CREATE ON DATABASE marketing_shard_01 TO shard_migrator;
 ```
+
+## B-002 · Hosted F02 fixture and reader verification
+
+| Field | Detail |
+| --- | --- |
+| Blocker ID | B-002 |
+| Current task | F02 hosted routing and isolation verification, carried forward in F03.6 |
+| Exact error or observed result | The recorded Neon initialization verified unknown-tenant rejection, rollback-only write denial and catalog reader grants. Known-tenant routing, live cross-tenant row visibility and a direct `shard_reader` login have no recorded hosted result. F03.6 ran no hosted probes. |
+| Root cause | The hosted checks require an approved synthetic fixture lifecycle and access to the development reader login. The branch has no configured read replica or independent hosted shard primary. |
+| Required external action | Authorize the fixture lifecycle and make the restricted reader login available through the approved credential channel. Review and authorize the separate F03 development migration window if running the combined verification. |
+| Security considerations | Use only the confirmed Neon development branch and synthetic data. Keep secrets out of Git and logs, preserve restricted grants and FORCE RLS, and clean up fixtures through the approved procedure. |
+| Verification steps | Follow the fixture and reader checks in the [F03 development runbook](docs/NEON-F03-MIGRATION.md#verify-and-resume). Keep hosted replica and independent hosted primary verification open until those resources are available and exercised. |
+| Status | Open. |

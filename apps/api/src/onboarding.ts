@@ -1,9 +1,8 @@
-import { createHmac } from "node:crypto";
 import { DatabaseFailure } from "@marketing/db";
 import type { TenantManagement } from "@marketing/db";
 import type { Request, Response, Router } from "express";
 import { newOpaqueToken, readEmail, readTokenDigest } from "./auth-crypto.ts";
-import { error, jsonBody, requestId } from "./http-security.ts";
+import { error, jsonBody, rateLimitBuckets, rateLimited, requestId } from "./http-security.ts";
 import type { TransactionalEmail } from "./transactional-email.ts";
 import { page, readField, readId } from "./tenant-input.ts";
 
@@ -24,21 +23,15 @@ function scope(request: Request) {
   return { organizationId, workspaceId };
 }
 
-function rateLimited(response: Response) {
-  response.set("Retry-After", "900");
-  error(response, 429, "RATE_LIMITED", "Try again later.");
-}
-
 export function addOnboardingRoutes(
   router: Router, store: TenantManagement["onboarding"], rateLimitKey: string, organization: string, workspace: string,
   digest: (response: Response) => string, listCursor: (request: Request) => string | null | undefined,
   invalid: (response: Response) => void, delivery?: TransactionalEmail,
 ) {
-  const rateKey = Buffer.from(rateLimitKey, "hex");
+  const buckets = rateLimitBuckets(rateLimitKey);
 
   function attempt(request: Request, action: "send" | "accept") {
-    const address = request.ip ?? request.socket.remoteAddress ?? "unknown";
-    return store.allowAttempt(createHmac("sha256", rateKey).update(`invitation:${action}:ip:${address}`).digest("hex"));
+    return store.allowAttempt(buckets.address(`invitation:${action}`, request));
   }
 
   function send(resend: boolean) {

@@ -75,3 +75,20 @@ test("session lookup uses only a valid cookie and returns a generic rejection fo
   active = false;
   assert.equal((await fetch(endpoint, { headers: { Cookie: cookie } })).status, 401);
 });
+
+test("source buckets group IPv6 clients by network and preserve IPv4 identities", async (t) => {
+  const buckets = [];
+  const store = { allowAttempt: async (bucket) => { buckets.push(bucket); return false; } };
+  const options = { config: { ...config, AUTH_TRUSTED_PROXIES: ["127.0.0.1"] }, store };
+  const base = await listen(t, createServer(createApp(async () => true, options)));
+  for (const address of [null, "2001:db8::1", "2001:0db8:0:0:abcd::2", "2001:db8:0:1::1",
+    "192.0.2.1", "::ffff:192.0.2.1", "invalid"]) {
+    const requestHeaders = address ? { ...headers, "X-Forwarded-For": address } : headers;
+    const response = await fetch(base + "/v1/auth/login", { method: "POST", headers: requestHeaders, body });
+    assert.equal(response.status, 429);
+  }
+  assert.equal(buckets[1], buckets[2]);
+  assert.notEqual(buckets[1], buckets[3]);
+  assert.equal(buckets[4], buckets[5]);
+  assert.equal(buckets[0], buckets[6]);
+});

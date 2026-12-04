@@ -260,3 +260,20 @@ Changed the API authentication and delivery code in `apps/api/src/`, the control
 The new migration ran only on disposable loopback PostgreSQL. Both PostgreSQL servers shut down cleanly. Hosted email delivery still requires a configured provider. There are no open local F03.5 verification blockers.
 
 Next action is to review the local F03.5 commit. F03.6 is the next milestone and is pending.
+
+## 2026-12-04 · F03.6 final identity security review
+
+Reviewed clean local `main` at `98d8e9770901e8d8f0c276ebc055327cfb620f05`. Updated API browser security, auth, invitation and tenant management routes to share normalized source buckets and throttle organization and workspace creation by source and authenticated actor. The database runtime schema check now rejects TEMP privileges. Added focused HTTP and PostgreSQL regressions, an incremental F02-to-F03 migration test, and the [severity findings](docs/SECURITY.md#f036-review-findings). Updated the security and migration runbooks and the task, blocker and decision records. [D-008](DECISIONS.md#d-008--require-mfa-before-public-identity-launch) keeps MFA as a public-launch requirement.
+
+| Check | Actual result |
+| --- | --- |
+| Lint and typecheck | `pnpm lint` and `pnpm typecheck` passed on Node.js 24.23.0 and pnpm 11.7.0. |
+| Unit and HTTP integration | `pnpm test` passed 20 unit and 13 HTTP tests with zero skips. New HTTP cases verified stable network buckets and provisioning throttle keys across an actor's sessions. |
+| Real PostgreSQL | `pnpm test:postgres` passed 17 entries with zero skips on disposable PostgreSQL 17.12 over loopback, with a streaming standby. Cases covered clean initialization, incremental F02 ledgers, repeat apply, migration failure, cross-database and DDL denial, a TEMP grant failing runtime readiness, FORCE RLS, control-primary permissions and context cleanup. |
+| Build and smoke | `pnpm build` passed for all workspaces. `pnpm test:smoke` passed the production Next.js check. The PostgreSQL suite passed the built API's readiness and tenant operations against the disposable fixtures. |
+| Migration plans and integrity | Both offline plans passed for control 1–7 and tenant 1–3. All ten SHA-256 checksums match the starting commit under the runner's newline normalization. |
+| Dependency audit | The sandboxed registry request initially returned `fetch failed`. The approved registry retry with `pnpm audit --audit-level high --fetch-retries=0` returned `No known vulnerabilities found`. The Node.js project has announced a December 9 security release for the Node.js 24 line. Recheck the runtime before public launch. [Node.js security announcement](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) |
+
+The Windows PostgreSQL initialization reported a restricted-token error during its re-execution attempt. The bundled PostgreSQL executable started the disposable cluster successfully, and a physical copy of the stopped primary streamed WAL as a standby. Both servers shut down cleanly after verification. All database writes in this review were confined to these local fixtures.
+
+Next action is maintainer review of this local checkpoint and separate authorization for the [Neon development upgrade and verification](docs/NEON-F03-MIGRATION.md). [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) remains open. F03 remains open for hosted email and broader audit logging. F04 is pending.
