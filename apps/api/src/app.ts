@@ -8,10 +8,10 @@ import { createAuthRouter } from "./auth.ts";
 import type { AuthOptions } from "./auth.ts";
 import { createTenantManagementRouter } from "./tenant-management.ts";
 import type { TenantManagement } from "@marketing/db";
-import type { InvitationDelivery } from "./invitation-delivery.ts";
+import type { TransactionalEmail } from "./transactional-email.ts";
 
 export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOptions, management?: TenantManagement,
-  invitationDelivery?: InvitationDelivery): Express {
+  email?: TransactionalEmail): Express {
   const app = express();
   app.disable("x-powered-by");
   app.disable("etag");
@@ -35,8 +35,8 @@ export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOpti
 
   if (auth) {
     if (auth.config.AUTH_TRUSTED_PROXIES) app.set("trust proxy", auth.config.AUTH_TRUSTED_PROXIES);
-    app.use("/v1/auth", createAuthRouter(auth));
-    if (management) app.use("/v1", createTenantManagementRouter(auth.config, management, invitationDelivery));
+    app.use("/v1/auth", createAuthRouter(auth, email));
+    if (management) app.use("/v1", createTenantManagementRouter(auth.config, management, email));
   }
 
   app.use((_request, response) => {

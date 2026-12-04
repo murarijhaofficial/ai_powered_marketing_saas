@@ -7,7 +7,7 @@ import { readSessionDigest } from "./auth-crypto.ts";
 import { browserAccess, error, handleBodyError, jsonBody, requestId, unauthenticated } from "./http-security.ts";
 import { page, readId, readMembershipRole, readName } from "./tenant-input.ts";
 import type { AuthOptions } from "./auth.ts";
-import type { InvitationDelivery } from "./invitation-delivery.ts";
+import type { TransactionalEmail } from "./transactional-email.ts";
 import { addOnboardingRoutes } from "./onboarding.ts";
 
 const errorResponses: Partial<Record<DatabaseFailure["category"], [number, ApiError["error"]["code"], string]>> = {
@@ -44,7 +44,7 @@ function digest(response: Response): string {
 }
 
 export function createTenantManagementRouter(config: AuthOptions["config"], store: TenantManagement,
-  delivery?: InvitationDelivery): Router {
+  delivery?: TransactionalEmail): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
   router.use(["/organizations", "/workspace-context", "/invitations"], browserAccess(config.AUTH_ORIGIN,
     "GET, POST, PATCH", "Idempotency-Key"),

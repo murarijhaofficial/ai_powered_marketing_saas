@@ -64,9 +64,12 @@ export function readCredentials(body: unknown, registering: boolean) {
   if (!body || typeof body !== "object" || !("email" in body) || !("password" in body) ||
       Object.keys(body).length !== 2 || typeof body.email !== "string" || typeof body.password !== "string") return null;
   const email = readEmail(body.email);
-  const password = body.password;
-  if (!email ||
-      !password.length || Buffer.byteLength(password) > 256 || /[\uD800-\uDFFF]/u.test(password) ||
-      (registering && [...password].length < 15)) return null;
-  return { email, password };
+  const password = readPassword(body.password, registering);
+  return email && password ? { email, password } : null;
+}
+
+export function readPassword(password: unknown, enforceMinimum: boolean) {
+  if (typeof password !== "string" || !password.length || Buffer.byteLength(password) > 256 ||
+      /[\uD800-\uDFFF]/u.test(password) || (enforceMinimum && [...password].length < 15)) return null;
+  return password;
 }

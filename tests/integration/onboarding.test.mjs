@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { createApp } from "../../apps/api/dist/app.js";
 import { newOpaqueToken, readTokenDigest, sessionCookie } from "../../apps/api/dist/auth-crypto.js";
-import { createLocalInvitationDelivery } from "../../apps/api/dist/invitation-delivery.js";
+import { createLocalEmailDelivery } from "../../apps/api/dist/transactional-email.js";
 import { listen } from "../http.mjs";
 
 const config = { AUTH_ORIGIN: "https://app.example.test", AUTH_RATE_LIMIT_KEY: "ab".repeat(32) };
@@ -13,7 +13,7 @@ test("invitation HTTP routes enforce session and CSRF checks and keep delivery t
   const session = newOpaqueToken();
   const org = randomUUID();
   const id = randomUUID();
-  const local = createLocalInvitationDelivery();
+  const local = createLocalEmailDelivery();
   const calls = [];
   let allowed = true;
   const onboarding = {

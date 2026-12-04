@@ -242,3 +242,21 @@ Changed the API routes and token helpers in `apps/api/src/`, control-primary onb
 An initial TypeScript check caught widened invitation role types. The validated parser now preserves the literal role types. Windows `pg_ctl start` reported `could not create restricted token: error code 87`. Directly launching the bundled PostgreSQL executable started the disposable servers, and both stopped cleanly after testing. The migration ran exclusively on disposable local PostgreSQL.
 
 Next action is to review the local F03.4 commit. Trusted email verification and a delivery provider remain release prerequisites. F03.5 is pending.
+
+## 2026-12-04 · F03.5 email verification and account recovery
+
+Verified that F03.4 was complete on clean local `main` at `1b8a5712d18099496e6df72b369ba09d8cc95b29`, then started F03.5. Added authenticated verification requests and redemption, controlled resend, generic forgot-password responses, and password reset. Verification uses the existing credential's email binding that invitation acceptance already enforces. Reset writes the new password, consumes the proof, revokes sessions and invalidates any pending verification token in the same control-primary transaction as the audit event. [D-007](DECISIONS.md#d-007--serialize-account-token-redemption-with-authentication-changes)
+
+Changed the API authentication and delivery code in `apps/api/src/`, the control auth store and schema version in `packages/db/src/`, and added `0007_auth_account_actions.sql`. Updated unit, HTTP and PostgreSQL tests, the security and migration docs, and the handoff records. Invitation and account emails now use one provider-neutral interface, with an in-process test adapter.
+
+| Check | Actual result |
+| --- | --- |
+| Lint and typecheck | `pnpm lint` and `pnpm typecheck` passed with Node.js 24.23.0 and pnpm 11.7.0. |
+| Unit and HTTP | `pnpm test` passed 20 unit and 11 HTTP integration tests with zero skips. |
+| PostgreSQL | `pnpm test:postgres` passed 16 entries with zero skips on disposable loopback PostgreSQL 17.12 with two shard databases and a physical streaming standby. Tests covered expiry, resend rotation, email and purpose mismatch, concurrent redemption, verified invitation onboarding, expired and replayed reset proofs, transaction rollback if the audit write fails, and session revocation across instances. |
+| Migration plans | The built migration CLI passed offline for control versions 1–7 and tenant versions 1–3. Control version 7 is the only new migration, and both streams' prior checksums match F03.4. The real PostgreSQL suite verified apply and repeat apply. |
+| Build and smoke | `pnpm build` and `pnpm test:smoke` passed. The PostgreSQL suite also passed built API readiness and tenant operations. |
+
+The new migration ran only on disposable loopback PostgreSQL. Both PostgreSQL servers shut down cleanly. Hosted email delivery still requires a configured provider. There are no open local F03.5 verification blockers.
+
+Next action is to review the local F03.5 commit. F03.6 is the next milestone and is pending.

@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createApp } from "../../apps/api/dist/app.js";
 import { newSessionToken, readSessionDigest, sessionCookie } from "../../apps/api/dist/auth-crypto.js";
-import { createLocalInvitationDelivery } from "../../apps/api/dist/invitation-delivery.js";
+import { createLocalEmailDelivery } from "../../apps/api/dist/transactional-email.js";
 import { readDatabaseEndpoint } from "../../packages/config/dist/index.js";
 import {
   AccessMode, createPrimaryConnection, createTenantRouter, databaseError, tenantContextFromAuthorization,
@@ -258,7 +258,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
 
     const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
     try {
-      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6]);
+  assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6, 7]);
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
@@ -310,7 +310,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     }
     const status = await migrate("control", "status", migrationEnv);
     assert.deepEqual(status.map(({ version, status }) => [version, status]),
-      [1, 2, 3, 4, 5, 6].map((version) => [version, "applied"]));
+      [1, 2, 3, 4, 5, 6, 7].map((version) => [version, "applied"]));
     const gate = (await control.query("delete from control_meta.migration_history where version >= 4 returning version, name, checksum")).rows;
     try {
       assert.equal(await main.check(), true);
@@ -646,7 +646,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   await t.test("F03.4 accepts verified invitations once and enforces current membership on the control primary", async (inviteTest) => {
     const config = { AUTH_ORIGIN: "https://app.example.test", AUTH_RATE_LIMIT_KEY: "bc".repeat(32) };
     const alternate = router();
-    const local = createLocalInvitationDelivery();
+    const local = createLocalEmailDelivery();
     const servers = await Promise.all([main, alternate].map((instance) =>
       listen(inviteTest, createServer(createApp(instance.management.check,
         { config, store: instance.auth }, instance.management, local.delivery)))));
@@ -728,8 +728,33 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await assert.rejects(runtime.query("update control.auth_credentials set verified_email = email"), { code: "42501" });
     await assert.rejects(runtime.query("select token_digest from control.invitations"), { code: "42501" });
     await unavailable(workspaceInvite, newcomer);
-    // A trusted verifier is represented by an owner fixture. Registration and invitation acceptance cannot set this marker.
-    await control.query("update control.auth_credentials set verified_email = email where actor_id = $1", [newcomer.id]);
+    const verificationRequest = "/auth/verification/request";
+    const verify = (entry, actor, server) => call("/auth/verify-email",
+      { actor, server, method: "POST", body: { token: entry.token } });
+    assert.equal((await call(verificationRequest, { actor: {}, method: "POST" })).status, 401);
+    assert.equal((await call(verificationRequest, { actor: newcomer, method: "POST" })).status, 202);
+    const [oldProof] = local.take();
+    assert.equal(oldProof?.type, "verify-email");
+    assert.equal(oldProof.email, email);
+    assert.equal((await verify(oldProof, outsider)).status, 404);
+    assert.equal((await call(verificationRequest, { actor: newcomer, method: "POST" })).status, 202);
+    assert.deepEqual(local.take(), []);
+    await control.query(`update control.auth_action_tokens set issued_at = now() - interval '25 hours',
+      expires_at = now() - interval '1 minute' where actor_id = $1 and purpose = 'verify-email'`, [newcomer.id]);
+    assert.equal((await verify(oldProof, newcomer)).status, 404);
+    const requests = await Promise.all([0, 1].map((server) =>
+      call(verificationRequest, { actor: newcomer, server, method: "POST" })));
+    assert.deepEqual(requests.map(({ status }) => status), [202, 202]);
+    const [proof, extra] = local.take();
+    assert.equal(proof?.type, "verify-email");
+    assert.equal(extra, undefined);
+    assert.equal((await verify(oldProof, newcomer)).status, 404);
+    const verifications = await Promise.all([verify(proof, newcomer, 0), verify(proof, newcomer, 1)]);
+    assert.deepEqual(verifications.map(({ status }) => status).sort(), [204, 404]);
+    assert.equal((await verify(proof, newcomer)).status, 404);
+    assert.equal((await control.query("select verified_email from control.auth_credentials where actor_id = $1", [newcomer.id])).rows[0].verified_email, email);
+    assert.equal((await control.query("select 1 from control.auth_audit_events where actor_id = $1 and event = 'email_verified'",
+      [newcomer.id])).rowCount, 1);
 
     await control.query("alter table control.tenant_audit_events add constraint fixture_no_accept " +
       "check (event <> 'invitation_accepted') not valid");
@@ -806,6 +831,83 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     assert.deepEqual(removals.map(({ status }) => status).sort(), [204, 409]);
     assert.equal((await control.query("select 1 from control.organization_memberships where organization_id = $1 and role = 'owner' and revoked_at is null",
       [org])).rowCount, 1);
+  });
+
+  await t.test("F03.5 recovers accounts through single-use proof and revokes sessions across instances", async (recoveryTest) => {
+    const config = { AUTH_ORIGIN: "https://app.example.test", AUTH_RATE_LIMIT_KEY: randomBytes(32).toString("hex") };
+    const local = createLocalEmailDelivery();
+    const servers = await Promise.all([main, router()].map((instance) =>
+      listen(recoveryTest, createServer(createApp(instance.auth.check, { config, store: instance.auth }, undefined, local.delivery)))));
+    const call = async (path, body, { cookie, server = 0, method = "POST" } = {}) => {
+      const headers = { Origin: config.AUTH_ORIGIN, "X-CSRF-Protection": "1" };
+      if (cookie) headers.Cookie = cookie;
+      if (body) headers["Content-Type"] = "application/json";
+      const response = await fetch(servers[server] + "/v1/auth/" + path, { method, headers, body: body && JSON.stringify(body) });
+      return { status: response.status, cookie: response.headers.get("set-cookie")?.split(";")[0],
+        body: response.status === 204 ? null : await response.json(), request: response.headers.get("x-request-id") };
+    };
+    const email = "recovery@example.test";
+    const password = "initial synthetic passphrase";
+    const credentials = { email, password };
+    assert.equal((await call("register", credentials)).status, 202);
+    const first = await call("login", credentials);
+    const second = await call("login", credentials, { server: 1 });
+    assert.deepEqual([first.status, second.status], [204, 204]);
+    const actor = (await call("session", null, { cookie: first.cookie, method: "GET" })).body.actorId;
+
+    assert.equal((await call("verification/request", null, first)).status, 202);
+    const [verification] = local.take();
+    const unknown = await call("forgot-password", { email: "missing-recovery@example.test" });
+    const known = await call("forgot-password", { email });
+    assert.deepEqual([unknown.status, unknown.body], [known.status, known.body]);
+    assert.equal(known.status, 202);
+    const [expired, extra] = local.take();
+    assert.equal(expired?.type, "reset-password");
+    assert.equal(extra, undefined);
+    const stored = (await control.query("select token_digest from control.auth_action_tokens where actor_id = $1 and purpose = 'reset-password'", [actor])).rows[0];
+    assert.match(stored.token_digest, /^[a-f0-9]{64}$/);
+    assert.notEqual(stored.token_digest, expired.token);
+    assert.equal((await call("forgot-password", { email }, { server: 1 })).status, 202);
+    assert.deepEqual(local.take(), []);
+
+    assert.equal((await call("verify-email", { token: expired.token }, first)).status, 404);
+    const reset = (entry, password, server = 0) => call("reset-password", { token: entry.token, password }, { server });
+    const candidate = "new synthetic passphrase one";
+    assert.equal((await reset(verification, candidate)).status, 404);
+    await control.query(`update control.auth_action_tokens set issued_at = now() - interval '31 minutes',
+      expires_at = now() - interval '1 minute' where actor_id = $1 and purpose = 'reset-password'`, [actor]);
+    assert.equal((await reset(expired, candidate)).status, 404);
+    assert.equal((await call("forgot-password", { email })).status, 202);
+    const [current] = local.take();
+    assert.equal(current?.type, "reset-password");
+    assert.equal((await reset(expired, candidate)).status, 404);
+
+    await control.query(`alter table control.auth_audit_events add constraint fixture_no_reset
+      check (event <> 'password_reset') not valid`);
+    try {
+      assert.equal((await reset(current, candidate)).status, 500);
+      assert.equal((await call("session", null, { cookie: first.cookie, method: "GET" })).status, 200);
+    } finally {
+      await control.query("alter table control.auth_audit_events drop constraint fixture_no_reset");
+    }
+
+    const candidates = [candidate, "new synthetic passphrase two"];
+    const attempts = await Promise.all(candidates.map((value, server) => reset(current, value, server)));
+    assert.deepEqual(attempts.map(({ status }) => status).sort(), [204, 404]);
+    const winner = attempts.findIndex(({ status }) => status === 204);
+    assert.equal((await reset(current, candidates[winner])).status, 404);
+    for (const session of [first, second]) {
+      assert.equal((await call("session", null, { cookie: session.cookie, server: 1, method: "GET" })).status, 401);
+      assert.equal((await call("rotate", null, session)).status, 401);
+    }
+    assert.equal((await call("login", credentials)).status, 401);
+    assert.equal((await call("login", { email, password: candidates[1 - winner] })).status, 401);
+    const recovered = await call("login", { email, password: candidates[winner] });
+    assert.equal(recovered.status, 204);
+    assert.equal((await call("verify-email", { token: verification.token }, recovered)).status, 404);
+    assert.equal((await control.query("select verified_email from control.auth_credentials where actor_id = $1", [actor])).rows[0].verified_email, null);
+    const audit = (await control.query("select request_id from control.auth_audit_events where actor_id = $1 and event = 'password_reset'", [actor])).rows;
+    assert.deepEqual(audit, [{ request_id: attempts[winner].request }]);
   });
 
   await t.test("enforces PostgreSQL RLS, workspace keys, non-owner grants, and pool context cleanup", async () => {

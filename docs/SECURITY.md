@@ -20,7 +20,22 @@ The API hashes passwords with Node's asynchronous scrypt and a random salt. It a
 
 The `__Host-session` cookie is Secure, HttpOnly, SameSite=Lax and host-only. The control primary stores only the SHA-256 digest of a 256-bit random token. Use `/rotate` before the 30-minute session expiry to extend it up to the original 12-hour deadline. Workspace handlers pass the cookie digest to `transactionForSession`, which resolves the actor and verifies workspace permissions on the control primary before routing to the existing tenant transaction and RLS checks.
 
-The restricted runtime can execute the auth routines and cannot directly query or modify the auth tables. Authentication audit rows record the event, timestamp, optional actor ID and server-generated request ID. The control owner should periodically prune expired sessions and rate windows older than the previous 15-minute window, and apply the approved retention policy to audit events. Email verification, account recovery and MFA remain public-launch requirements.
+The restricted runtime can execute the auth routines and cannot directly query or modify the auth tables. Authentication audit rows record the event, timestamp, optional actor ID and server-generated request ID. The control owner should periodically prune expired sessions and rate windows older than the previous 15-minute window, and apply the approved retention policy to audit events. MFA remains a public-launch requirement.
+
+## Email verification and account recovery
+
+All routes below are POSTs under `/v1/auth` with the configured `Origin` and `X-CSRF-Protection: 1`. Registration leaves the email unverified. Sign in to request the first verification email or a resend.
+
+| Path | Behavior |
+| --- | --- |
+| `/verification/request` | Uses the session cookie to identify the account and its address. An eligible request returns `202`. Requests during cooldown and requests from verified accounts return the same response. |
+| `/verify-email` | Takes a JSON `token` and the session cookie of the account for which it was issued. A successful verification returns `204`. Unusable proofs return `404`. |
+| `/forgot-password` | Takes a JSON `email` and returns the same `202` for known and unknown addresses when delivery is configured. |
+| `/reset-password` | Takes a JSON `token` and `password`. A successful reset returns `204` and requires signing in again. Unusable proofs return `404`. |
+
+The control primary stores SHA-256 digests of purpose-bound, 256-bit random tokens, with at most one token record per actor and purpose. Verification tokens expire after 24 hours and reset tokens after 30 minutes. Requests can rotate a token after five minutes and invalidate its predecessor. Shared PostgreSQL counters limit requests by source address and by session or normalized address. Redemption is rate limited and rechecks the proof under the existing actor lock. A password reset uses the registration password policy and scrypt and revokes all sessions and any pending verification token in the same transaction as the password update, token consumption and audit event. Password recovery leaves the email verification state as it was.
+
+The API writes the response independently of provider latency or failure. The injected transactional email interface carries the message after commit. Tests use a process-local inbox with no network or public route. The server entry point supplies no email provider, so verification email requests and forgot-password requests return `503` after input checks and rate limiting. If dispatch fails with an adapter configured, the caller can retry after the cooldown. Durable email delivery and a hosted provider remain separate release work.
 
 ## Organization and workspace management
 
@@ -58,7 +73,7 @@ Use the session cookie and the usual origin and CSRF headers for mutations. A sc
 
 Both lists use the existing cursor format. Owners and admins can invite organization members and workspace editors or viewers. Only owners can invite admins or change existing organization roles. Ownership is granted through the existing owner-only role change. Workspace grants do not override inherited owner or admin access. Existing grants and organization roles are preserved on acceptance. A workspace invite can onboard an actor without an organization membership as a member with one workspace grant. After organization removal, rejoining requires a fresh organization invitation. Removal revokes explicit workspace grants and invalidates relevant outstanding invitations. Subsequent workspace authorization checks see the revocation on the control primary.
 
-New users register and sign in using the existing auth routes. Existing users sign in with their existing account. Both need a trusted verification record for the exact invited email. Registration creates an unverified credential, and the API has no email verification route. Until a verifier exists, real accounts cannot redeem invitations. Invalid, expired, revoked, mismatched and unverified redemption requests receive the same `404` response.
+New users register and sign in using the existing auth routes. Existing users sign in with their existing account. Both must complete email verification for the exact invited address before redeeming the invitation. Invalid, expired, revoked, mismatched and unverified redemption requests receive the same `404` response. [Email verification and recovery](#email-verification-and-account-recovery)
 
 The control primary stores SHA-256 digests of 256-bit random tokens that expire after 48 hours. Resending invalidates the previous token immediately. Issuance does not look up the recipient's account. Shared PostgreSQL counters limit send and redemption attempts by source address and sending by actor, organization and recipient within an organization. Duplicate creation observes the same per-scope recipient cooldown. Acceptance and its audit event commit with the membership changes. A retry never recreates grants removed after redemption.
 

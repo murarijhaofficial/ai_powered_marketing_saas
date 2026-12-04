@@ -48,3 +48,11 @@ The control primary reserves stable IDs and creates the organization, owner and 
 - **Task** F03.4
 
 Invitation and membership mutations share the organization lock used by existing role changes. A valid session can redeem an invitation only when its credential records the exact invited address as verified and the issuer still has permission. The control primary commits the grant, token consumption and audit event together. A retry by the same verified recipient leaves membership as it stands. Organization removal clears explicit workspace grants to prevent their revival on rejoin. Registration leaves the verification record empty. Delivery is injected as a test-only adapter until a provider and a verification flow are approved. [Security and endpoint details](docs/SECURITY.md#invitations-and-membership-onboarding)
+
+## D-007 · Serialize account-token redemption with authentication changes
+
+- **Date** 2026-12-04
+- **Status** Accepted
+- **Task** F03.5
+
+Verification uses the current session and an email token tied to the same actor and address. Password recovery uses possession of a purpose-bound email token and preserves the verification state. Both workflows lock the actor on the control primary and recheck the proof before writing. Password reset consumes the proof, invalidates pending verification and revokes all sessions in the transaction that writes the new password and its audit event. Invitation and account emails share an injected delivery interface. The hosted server entry point has no configured adapter. [Email verification and recovery](docs/SECURITY.md#email-verification-and-account-recovery)

@@ -7,8 +7,9 @@ export const workspaceAuthorizationVersion = 3;
 export const authenticationVersion = 4;
 export const managementVersion = 5;
 export const onboardingVersion = 6;
+export const accountActionsVersion = 7;
 export const tenantProvisioningVersion = 3;
-export const schemaVersion = { control: onboardingVersion, tenant: tenantProvisioningVersion } as const;
+export const schemaVersion = { control: accountActionsVersion, tenant: tenantProvisioningVersion } as const;
 const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 

@@ -4,7 +4,7 @@ import type { TenantManagement } from "@marketing/db";
 import type { Request, Response, Router } from "express";
 import { newOpaqueToken, readEmail, readTokenDigest } from "./auth-crypto.ts";
 import { error, jsonBody, requestId } from "./http-security.ts";
-import type { InvitationDelivery } from "./invitation-delivery.ts";
+import type { TransactionalEmail } from "./transactional-email.ts";
 import { page, readField, readId } from "./tenant-input.ts";
 
 export function readInvitation(body: unknown, workspace: boolean) {
@@ -32,7 +32,7 @@ function rateLimited(response: Response) {
 export function addOnboardingRoutes(
   router: Router, store: TenantManagement["onboarding"], rateLimitKey: string, organization: string, workspace: string,
   digest: (response: Response) => string, listCursor: (request: Request) => string | null | undefined,
-  invalid: (response: Response) => void, delivery?: InvitationDelivery,
+  invalid: (response: Response) => void, delivery?: TransactionalEmail,
 ) {
   const rateKey = Buffer.from(rateLimitKey, "hex");
 
@@ -55,7 +55,9 @@ export function addOnboardingRoutes(
       if (result.status === "limited") return rateLimited(response);
       if (result.status === "deliver") {
         try {
-          await delivery.deliver({ ...target, id: result.id, email: result.email, expiresAt: result.expiresAt, token: token.token });
+          await delivery.deliver({
+            type: "invitation", ...target, id: result.id, email: result.email, expiresAt: result.expiresAt, token: token.token,
+          });
         } catch {
           // The database has committed the digest. A later controlled resend rotates it.
           throw new DatabaseFailure("unavailable");
