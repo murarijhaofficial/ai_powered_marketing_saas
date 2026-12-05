@@ -38,9 +38,11 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
   const [error, setError] = useState("");
   const { busy, submit } = useFormSubmission();
   const { waiting, defer } = useRetryWait();
+  const invitation = mode === "accept-invitation";
+  const needsSession = invitation || mode === "verify-email";
 
   useEffect(() => {
-    if (mode !== "verify-email" && mode !== "reset-password") return;
+    if (!needsSession && mode !== "reset-password") return;
     const controller = new AbortController();
     const { signal } = controller;
     function capture() {
@@ -61,7 +63,7 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
       const capturedLink = initialLink.current;
       await Promise.resolve();
       if (!signal.aborted) setLink((current) => current === "loading" ? capturedLink : current);
-      if (mode !== "verify-email" || !api || signal.aborted) return;
+      if (!needsSession || !api || signal.aborted) return;
       try {
         await api.session(signal);
         if (!signal.aborted) setSession("active");
@@ -75,14 +77,14 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
       controller.abort();
       window.removeEventListener("hashchange", changeLink);
     };
-  }, [api, mode, refresh]);
+  }, [api, mode, needsSession, refresh]);
 
   function invalidate() {
     token.current = null;
     setLink("invalid");
   }
 
-  function verification(redeem: boolean) {
+  function accountAction(redeem: boolean) {
     if (!api || waiting) return;
     void submit(async () => {
       setError("");
@@ -91,7 +93,8 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
       try {
         if (redeem && proof) {
           await api.session();
-          await api.verifyEmail(proof);
+          if (invitation) await api.acceptInvitation(proof);
+          else await api.verifyEmail(proof);
           if (token.current !== proof) return;
           token.current = null;
           setComplete(true);
@@ -110,7 +113,10 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
           // Redemption can also return 404 if the session ended after the initial check.
           try {
             await api.session();
-            if (token.current === proof) invalidate();
+            if (token.current === proof) {
+              if (invitation) setError("Invitation unavailable. Confirm you are signed in with the verified email that received it, or ask the sender for a new link.");
+              else invalidate();
+            }
           } catch (sessionError) {
             if (sessionError instanceof RequestError && sessionError.status === 401) {
               setSession("out");
@@ -120,7 +126,8 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
             }
           }
         } else {
-          setError(accountError(cause, "Verification could not be completed. Try again."));
+          setError(accountError(cause, invitation ? "Invitation acceptance could not be confirmed. Try again." :
+            "Verification could not be completed. Try again."));
         }
       }
     });
@@ -174,9 +181,13 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
         }} />
       </AccountCard>;
     }
-    if (complete) return <AccountCard title="Email verified" description="Your account email has been confirmed.">
+    if (complete) return <AccountCard title={invitation ? "Invitation accepted" : "Email verified"}
+      description={invitation ? "Open the workspace and choose the organization you joined." : "Your account email has been confirmed."}>
       <Link prefetch={false} className="button primary action-link" href="/">Continue to workspace</Link>
     </AccountCard>;
+    if (invitation && (link === "absent" || link === "invalid")) {
+      return <AccountCard title="Invitation link unavailable" description="Open the full link from your invitation email." />;
+    }
     if (session === "loading" || link === "loading") return <p className="state-panel" role="status">Checking your session…</p>;
     if (session === "error") return <AccountCard title="Session unavailable" description="Your session could not be checked.">
       <button className="button secondary" type="button" onClick={() => {
@@ -184,7 +195,8 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
         setRefresh((value) => value + 1);
       }}>Try again</button>
     </AccountCard>;
-    if (session === "out") return <AccountCard title="Sign in to verify" description="Use the account that received the verification email.">
+    if (session === "out") return <AccountCard title={invitation ? "Sign in to accept" : "Sign in to verify"}
+      description={invitation ? "Use the account that received the invitation." : "Use the account that received the verification email."}>
       <FormFeedback error={error} />
       <AccountForm mode="signin" action={async (email, password) => {
         await api.login(email, password);
@@ -192,15 +204,34 @@ export function AccountFlow({ name, origin, mode }: { name: string; origin: stri
         setSession("active");
       }} />
       <Link prefetch={false} className="quiet-link" href="/account/forgot-password">Forgot password?</Link>
+      {invitation && <a href="/account/register" target="_blank" rel="noreferrer" className="quiet-link">Create an account in a new tab</a>}
+    </AccountCard>;
+    if (invitation) return <AccountCard title="Accept invitation"
+      description="Your account must have the verified email address that received this invitation.">
+      <FormFeedback error={error} />
+      <button type="button" className="button primary" disabled={busy || waiting}
+        onClick={() => accountAction(true)}>{busy ? "Working…" : "Accept invitation"}</button>
+      <a href="/account/verify-email" target="_blank" rel="noreferrer" className="quiet-link">Verify your email in a new tab</a>
+      <button className="button secondary" type="button" disabled={busy} onClick={() => {
+        void submit(async () => {
+          try {
+            await api.logout();
+            setError("");
+            setSession("out");
+          } catch (cause) {
+            setError(accountError(cause, "Sign-out could not be confirmed. Try again."));
+          }
+        });
+      }}>Use a different account</button>
     </AccountCard>;
     return <AccountCard title={link === "invalid" ? "Verification link unavailable" : "Verify your email"}
       description={link === "invalid" ? "This link is invalid, expired, or already used. Request a fresh link to continue."
         : link === "valid" ? "Confirm this email address for your signed-in account." : "Send a verification link to the email address on your account."}>
       <FormFeedback error={error} status={status} />
       {link === "valid" && <button className="button primary" type="button" disabled={busy || waiting}
-        onClick={() => verification(true)}>{busy ? "Working…" : "Verify email"}</button>}
+        onClick={() => accountAction(true)}>{busy ? "Working…" : "Verify email"}</button>}
       <button className={link === "valid" ? "button secondary" : "button primary"} type="button"
-        disabled={busy || waiting} onClick={() => verification(false)}>
+        disabled={busy || waiting} onClick={() => accountAction(false)}>
         {busy ? "Working…" : status || link !== "absent" ? "Resend verification email" : "Send verification email"}
       </button>
       <Link prefetch={false} className="quiet-link" href="/">Back to workspace</Link>

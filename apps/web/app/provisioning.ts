@@ -1,13 +1,13 @@
 type Pending = { key: string; name: string; workspaceId?: string };
 export type Scope = "organization" | "workspace";
 
-function storageKey(actorId: string, scope: Scope, organizationId: string) {
-  return "marketing:onboarding:" + actorId + ":" + scope + ":" + organizationId;
+function storageKey(actorId: string, scope: Scope, organizationId: string, intent: "onboarding" | "settings") {
+  return "marketing:" + intent + ":" + actorId + ":" + scope + ":" + organizationId;
 }
 
-export function pendingOperation(actorId: string, scope: Scope, organizationId = ""): Pending | null {
+export function pendingOperation(actorId: string, scope: Scope, organizationId = "", intent: "onboarding" | "settings" = "onboarding"): Pending | null {
   try {
-    const raw = localStorage.getItem(storageKey(actorId, scope, organizationId));
+    const raw = localStorage.getItem(storageKey(actorId, scope, organizationId, intent));
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<Pending> | null;
     if (!value || typeof value.key !== "string" || typeof value.name !== "string") return null;
@@ -23,17 +23,18 @@ export function pendingOperation(actorId: string, scope: Scope, organizationId =
 
 export function finishSelectedWorkspace(actorId: string, organizationId: string, workspaceId: string) {
   if (pendingOperation(actorId, "workspace", organizationId)?.workspaceId === workspaceId) {
-    localStorage.removeItem(storageKey(actorId, "workspace", organizationId));
+    localStorage.removeItem(storageKey(actorId, "workspace", organizationId, "onboarding"));
   }
 }
 
 export async function provision<T>(actorId: string, scope: Scope, organizationId: string, name: string,
   existing: () => Promise<T | undefined>,
-  create: (operation: Pending, rememberWorkspace: (workspaceId: string) => void) => Promise<T>): Promise<T> {
-  const storage = storageKey(actorId, scope, organizationId);
+  create: (operation: Pending, rememberWorkspace: (workspaceId: string) => void) => Promise<T>,
+  intent: "onboarding" | "settings" = "onboarding"): Promise<T> {
+  const storage = storageKey(actorId, scope, organizationId, intent);
   async function run(lock?: Lock | null) {
     if (lock === null) throw new ProvisioningBusy();
-    let operation = pendingOperation(actorId, scope, organizationId);
+    let operation = pendingOperation(actorId, scope, organizationId, intent);
     if (!operation) {
       const resource = await existing();
       if (resource) return resource;

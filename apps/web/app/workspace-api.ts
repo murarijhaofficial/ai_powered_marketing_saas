@@ -1,22 +1,36 @@
 export type Organization = { id: string; name: string; role: "owner" | "admin" | "member" };
 export type Workspace = { id: string; organizationId: string; name: string };
+export type OrganizationRole = Organization["role"];
+export type WorkspaceRole = "editor" | "viewer";
+export type InvitationRole = Exclude<OrganizationRole, "owner"> | WorkspaceRole;
+export type Membership = { id: string; role: OrganizationRole | WorkspaceRole };
+export type Invitation = {
+  id: string;
+  email: string;
+  role: InvitationRole;
+  expiresAt: string;
+  sendCount: number;
+  status: "pending" | "expired" | "accepted" | "revoked";
+};
 type Page<T> = { items: T[]; nextCursor: string | null };
 
 export class RequestError extends Error {
   readonly status: number;
   readonly retryAfter: string | null;
+  readonly code: string | undefined;
 
-  constructor(status: number, retryAfter: string | null) {
+  constructor(status: number, retryAfter: string | null, code?: string) {
     super("The API request failed.");
     this.status = status;
     this.retryAfter = retryAfter;
+    this.code = code;
   }
 }
 
 export function createWorkspaceApi(origin: string) {
   async function request(path: string, options: RequestInit = {}) {
     const headers = new Headers(options.headers);
-    if (options.method === "POST") headers.set("X-CSRF-Protection", "1");
+    if (options.method === "POST" || options.method === "PATCH") headers.set("X-CSRF-Protection", "1");
     if (options.body) headers.set("Content-Type", "application/json");
     const response = await fetch(origin + "/v1" + path, {
       ...options,
@@ -26,7 +40,11 @@ export function createWorkspaceApi(origin: string) {
       signal: AbortSignal.any([AbortSignal.timeout(10_000), ...(options.signal ? [options.signal] : [])]),
       headers,
     });
-    if (!response.ok) throw new RequestError(response.status, response.headers.get("Retry-After"));
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null);
+      const code: unknown = detail?.error?.code;
+      throw new RequestError(response.status, response.headers.get("Retry-After"), typeof code === "string" ? code : undefined);
+    }
     return response;
   }
 
@@ -46,7 +64,16 @@ export function createWorkspaceApi(origin: string) {
   }
 
   function workspacePath(organizationId: string) {
-    return "/organizations/" + encodeURIComponent(organizationId) + "/workspaces";
+    return scopePath(organizationId) + "/workspaces";
+  }
+
+  function scopePath(organizationId: string, workspaceId?: string) {
+    const organization = "/organizations/" + encodeURIComponent(organizationId);
+    return workspaceId ? organization + "/workspaces/" + encodeURIComponent(workspaceId) : organization;
+  }
+
+  function patch(body: object): RequestInit {
+    return { method: "PATCH", body: JSON.stringify(body) };
   }
 
   function post(body?: object, key?: string): RequestInit {
@@ -66,14 +93,34 @@ export function createWorkspaceApi(origin: string) {
     forgotPassword: (email: string) => request("/auth/forgot-password", post({ email })),
     resetPassword: (token: string, password: string) => request("/auth/reset-password", post({ token, password })),
     logout: () => request("/auth/logout", { method: "POST" }),
+    logoutAll: () => request("/auth/logout-all", post()),
+    acceptInvitation: (token: string) => request("/invitations/accept", post({ token })),
     organizations: (signal?: AbortSignal) => list<Organization>("/organizations", signal),
     createOrganization: (name: string, key: string) => read<Organization>("/organizations", post({ name }, key)),
     workspaces: (organizationId: string, signal?: AbortSignal) => list<Workspace>(workspacePath(organizationId), signal),
     createWorkspace: (organizationId: string, name: string, key: string) =>
       read<Workspace>(workspacePath(organizationId), post({ name }, key)),
+    renameOrganization: (organizationId: string, name: string) =>
+      read<Organization>(scopePath(organizationId), patch({ name })),
+    renameWorkspace: (organizationId: string, workspaceId: string, name: string) =>
+      read<Workspace>(scopePath(organizationId, workspaceId), patch({ name })),
+    team(organizationId: string, workspaceId?: string) {
+      const scope = scopePath(organizationId, workspaceId);
+      return {
+        memberships: (signal: AbortSignal) => list<Membership>(scope + "/memberships", signal),
+        invitations: (signal: AbortSignal) => list<Invitation>(scope + "/invitations", signal),
+        changeRole: (id: string, role: Membership["role"] | null) =>
+          request(scope + "/memberships/" + encodeURIComponent(id), patch({ role })),
+        invite: (email: string, role: InvitationRole) => request(scope + "/invitations", post({ email, role })),
+        invitationAction: (id: string, action: "resend" | "revoke") =>
+          request(scope + "/invitations/" + encodeURIComponent(id) + "/" + action, post()),
+      };
+    },
     context: (signal: AbortSignal | null = null) => read<{ workspace: Workspace | null }>("/workspace-context", { signal }),
     select: (organizationId: string, workspaceId: string) => read<Workspace>(
       workspacePath(organizationId) + "/" + encodeURIComponent(workspaceId) + "/switch", { method: "POST" },
     ),
   };
 }
+
+export type WorkspaceApi = ReturnType<typeof createWorkspaceApi>;

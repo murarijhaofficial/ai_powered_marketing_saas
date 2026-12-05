@@ -80,3 +80,11 @@ The browser uses the configured same-site API origin and its HttpOnly session co
 - **Task** F04.2
 
 Keep email proofs in link fragments and remove them after capture. Keep unfinished provisioning keys and normalized names scoped to the actor and organization in browser storage until the client confirms completion. Resume through the existing idempotent create endpoints and persist workspace selection through the authenticated switch. [Account and workspace security](docs/SECURITY.md#email-verification-and-account-recovery)
+
+## D-011 · Use existing control-plane APIs for settings
+
+- **Date** 2026-12-05
+- **Status** Accepted
+- **Task** F04.3
+
+Settings use the authenticated organization catalog and keep the current organization while navigating between settings sections. The active workspace still comes from the API session. Management tables use actor IDs and roles from the membership API. Invitations issue new workspace grants, and managers can change or remove existing explicit grants. Settings creation keeps its retry record separate from first-time setup, so a settings retry completes the original create independently of onboarding. Invitation links use the account flow's in-memory fragment handling and verified-email redemption. [Management security](docs/SECURITY.md#invitations-and-membership-onboarding)

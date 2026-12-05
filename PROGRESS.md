@@ -311,3 +311,24 @@ Started from clean local `f04/workspace-shell` at the verified F04.1 commit `5ea
 F04.2 is complete locally. The hosted [fixture and reader verification](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification), [Neon recovery readiness](BLOCKERS.md#b-003--hosted-neon-recovery-readiness), and hosted email delivery remain independent release work. Verification used loopback services and synthetic test data. Both PostgreSQL servers shut down cleanly.
 
 Next action is maintainer review of the local F04.2 commit. Define the scope of F04.3 after that review.
+
+## 2026-12-05 · F04.3 organization, workspace and account settings
+
+Started on clean local branch `f04/workspace-shell` at `baa13ce0966df335b762fd9592d50fdebfed2814`. The backlog described F04 broadly and did not define a separate F04.3. This checkpoint records the management work supported by the existing F03 APIs.
+
+Added the settings routes and components in `apps/web/app/settings/`. Updated the workspace shell, browser API client, provisioning retry records, account flow, styles and Next.js proxy. Extended the production smoke test and updated the task, security and decision records. [D-011](DECISIONS.md#d-011--use-existing-control-plane-apis-for-settings)
+
+Owners and admins can create and rename workspaces, rename organizations, and manage invitations and workspace grants within their authorized scopes. Owners can change or remove organization memberships. Users can create organizations, view accessible workspaces, switch the active workspace and sign out from every device. Member tables show actor IDs and roles. New workspace grants go through invitations. The current API has no profile fields or edit endpoint, verification status or session inventory. Account settings links to the existing verification and password recovery flows.
+
+Reviewed F04.2 fragment token handling, cookie expiration and revocation, exact-origin CSRF, actor-scoped provisioning retries, duplicate submissions, tenant isolation and keyboard and responsive behavior. Workspace actions now refresh the authorized catalog after an access denial. The new invitation route clears proofs from the URL, keeps them in memory and uses the existing verified-recipient rule. Mutating requests include the CSRF header. Last-owner protection, session cookies, invitation limits, database roles and FORCE RLS continue to be enforced by the existing API and database.
+
+| Check | Actual result |
+| --- | --- |
+| Lint, typecheck, build and smoke | `pnpm lint`, `pnpm typecheck`, `pnpm build` and `pnpm test:smoke` passed on Node.js 24.23.0 and pnpm 11.7.0. The smoke checked the production shell, settings and account routes and the security headers. |
+| Unit and HTTP integration | `pnpm test` passed 21 unit and 13 HTTP integration tests, with zero skips. |
+| PostgreSQL | `pnpm test:postgres` passed 17 entries with zero skips on disposable loopback PostgreSQL 17.12 with a physical streaming standby. This covered migrations, FORCE RLS, tenant isolation, role checks, last-owner protection, revocation and atomic invitation redemption. |
+| Chrome management flows | Production Next.js, local Express and the in-process email adapter passed organization selection, creation and renaming, organization role changes and removal, workspace creation and renaming, same-key recovery with a deliberately lost response, and workspace switching after reload. Owner, administrator and restricted-member controls, forbidden role changes, workspace grant changes and removal, last-owner protection and cross-tenant denial were verified. |
+| Chrome invitations and account | Verified invitation issue, resend, revoke, signed-out acceptance, invalidation of rotated or expired proofs and denial for a different recipient. The same recipient could safely retry without restoring a revoked grant. Verified confirmation dialogs, keyboard focus, no page overflow at 360, 768, 1024 and 1440 CSS pixels, sign-out across two sessions and expired-session feedback. An initial browser run used a case-sensitive check for a styled status label. The corrected check verified the actual active state. |
+| F04.2 Chrome regression | Passed registration, verification and resend, password recovery, duplicate prevention, same-key retries, selection persistence, isolation, restricted onboarding and revoked-session handling. |
+
+Verification used synthetic data and loopback services. Both disposable PostgreSQL servers shut down cleanly. Hosted email delivery and existing hosted release work remain open. Next action is maintainer review of the local F04.3 commit. F05 durable jobs and outbox is the next backlog milestone.

@@ -89,6 +89,8 @@ The control primary stores SHA-256 digests of 256-bit random tokens that expire 
 
 The delivery interface passes the token to an in-process adapter only after the control transaction commits. Tests inject a local adapter with no network or HTTP inbox. A server without an injected adapter returns `503` for create and resend. If a delivery call fails after commit, an authorized manager can use the invitation list to find the entry and resend once the cooldown passes.
 
+The web invitation route is `/account/accept-invitation#token=<proof>`. The browser validates the proof shape, removes the fragment from history, holds the proof in memory, and submits it in JSON when the recipient confirms. The page uses a no-referrer policy. A signed-out recipient can sign in on the same page and keep the pending proof. A recipient who needs to verify their email can open the verification flow in a separate tab.
+
 ## F03.6 review findings
 
 | Severity and state | Finding and disposition |

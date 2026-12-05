@@ -10,6 +10,7 @@
 - [ ] F04 App shell, responsive navigation, workspace switcher, accessible forms and error states; no fake metrics.
   - [x] F04.1 Workspace shell, sign-in and sign-out, organization and workspace switching, and session-backed selection. Verified in headless Chrome with the existing API and disposable local PostgreSQL. See [F04.1 progress](PROGRESS.md#2026-12-05--f041-workspace-shell).
   - [x] F04.2 Account and organization onboarding. Registration, verification and resend, password recovery, permission-aware first-time setup, and session-backed workspace selection passed local browser verification. See [F04.2 progress](PROGRESS.md#2026-12-05--f042-account-and-organization-onboarding).
+  - [x] F04.3 Organization, workspace and account settings on the existing F03 APIs. Organization and workspace management, member and invitation workflows, persisted workspace switching and all-device sign-out passed local browser verification. See [F04.3 progress](PROGRESS.md#2026-12-05--f043-organization-workspace-and-account-settings).
 - [ ] F05 Durable jobs/outbox, webhook ingress, dedupe, retries, dead-letter and worker recovery tests.
 - [ ] F06 Provider registry, credential encryption, OAuth transactions, capabilities, Meta adapter; verify official docs and approvals before enabling.
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
