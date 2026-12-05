@@ -28,6 +28,7 @@ export function createWorkspaceSettingsScope(db: DatabaseSession, organizationId
   }
 
   return {
+    execute,
     settings: {
       get: () => execute(async () => {
         const rows = await db.select({ settings: workspaceSettings.settings }).from(workspaceSettings).where(scope);

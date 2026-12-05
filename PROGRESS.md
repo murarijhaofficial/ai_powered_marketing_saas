@@ -332,3 +332,23 @@ Reviewed F04.2 fragment token handling, cookie expiration and revocation, exact-
 | F04.2 Chrome regression | Passed registration, verification and resend, password recovery, duplicate prevention, same-key retries, selection persistence, isolation, restricted onboarding and revoked-session handling. |
 
 Verification used synthetic data and loopback services. Both disposable PostgreSQL servers shut down cleanly. Hosted email delivery and existing hosted release work remain open. Next action is maintainer review of the local F04.3 commit. F05 durable jobs and outbox is the next backlog milestone.
+
+## 2026-12-05 · F05.1 durable job queue and background worker foundation
+
+Resumed the interrupted working tree on `f04/workspace-shell` at `fcd05cc7f42221bca7096ab7858f0130e327cde7`, the locally recorded origin tip. The staged diff was empty. The checkout contained 21 modified and nine untracked paths before this checkpoint's edits.
+
+Completed the workspace-scoped queue in `packages/db` and the validated job registry in `packages/contracts`. Control migration 0008 and tenant migration 0004 add restricted worker routines and the shard-local queue with state constraints, a composite workspace key, idempotency uniqueness, and indexes for due jobs, expired leases and retention. The standalone worker in `apps/worker` polls trusted primaries, checks authorization before execution, on heartbeat and before success, and handles cancellation, retries, lease loss and bounded shutdown. Renewal verifies expiry after locking. The worker has a side-effect-free probe handler. Updated the app environment examples, `pnpm-lock.yaml`, tests, worker operations, migration, architecture and security documentation, and [D-012](DECISIONS.md#d-012--keep-the-durable-job-queue-on-each-tenant-primary).
+
+| Check | Actual result |
+| --- | --- |
+| Frozen lockfile install | pnpm 11.7.0 verified 314 lockfile entries and reused 270 cached packages. The manifest changes add two workspace links. |
+| Lint, typecheck and build | `pnpm lint`, `pnpm typecheck` and `pnpm build` passed on Node.js 24.23.0. |
+| Unit and HTTP integration | `pnpm test` passed 23 unit and 13 HTTP integration tests. |
+| PostgreSQL | `pnpm test:postgres` passed 19 entries on disposable loopback PostgreSQL 17.12 with a physical streaming standby. Verified concurrent enqueue and claims, workspace scope, restricted role grants, primary identity, reference and epoch fencing, cancellation, renewal crossing expiry while blocked, retries, dead-letter retention, and migration and RLS regressions. |
+| Worker process | Included in the 19 PostgreSQL entries. The compiled worker passed readiness, heartbeat, graceful drain, forced termination and reclaim, retry exhaustion, permanent failure, active cancellation, permission revocation, job timeout and recovery after the drain deadline. On Windows, IPC invokes the process's registered SIGTERM handler for the graceful cases. Forced process termination was tested separately. |
+| Production smoke | `pnpm test:smoke` passed one test covering the production shell, account and settings routes, headers and liveness. |
+| Migration integrity | All 10 pre-F05 migration SHA-256 checksums matched the F04 tree using the migrator's CRLF handling. Fresh apply, local upgrade and reapply checks passed. |
+
+The final test runs had zero failures and zero skips. The first PostgreSQL run had seven failing entries, including dependent checks and their parent. The enqueue race fixture had shared a deliberately single-connection router and the schema mismatch fixture had collided with the new tenant version. The corrected fixtures passed on rerun. The toolchain ran in a temporary verification checkout. See resolved [B-004](BLOCKERS.md#b-004--f051-pnpm-registry-access-in-the-local-sandbox) and [B-005](BLOCKERS.md#b-005--f051-windows-postgresql-launcher). Hosted PostgreSQL, migrations and deployment were outside this local checkpoint.
+
+Next action is maintainer review of the local F05.1 commit on `f04/workspace-shell`. Keep further F05 work pending separate direction.

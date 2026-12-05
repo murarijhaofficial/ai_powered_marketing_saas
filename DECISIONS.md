@@ -88,3 +88,11 @@ Keep email proofs in link fragments and remove them after capture. Keep unfinish
 - **Task** F04.3
 
 Settings use the authenticated organization catalog and keep the current organization while navigating between settings sections. The active workspace still comes from the API session. Management tables use actor IDs and roles from the membership API. Invitations issue new workspace grants, and managers can change or remove existing explicit grants. Settings creation keeps its retry record separate from first-time setup, so a settings retry completes the original create independently of onboarding. Invitation links use the account flow's in-memory fragment handling and verified-email redemption. [Management security](docs/SECURITY.md#invitations-and-membership-onboarding)
+
+## D-012 · Keep the durable job queue on each tenant primary
+
+- **Date** 2026-12-05
+- **Status** Accepted
+- **Task** F05.1
+
+Use migration-owned PostgreSQL routines to enqueue jobs within the authorized workspace transaction and give independent workers narrow execution grants. This keeps the domain write and its job atomic without a cross-database transaction. A worker discovers primaries through the control directory and checks the configured endpoint, shard identity and routing epoch. Database-clock leases with fresh claim tokens fence queue updates and support at-least-once execution. Retained rows enforce workspace-scoped enqueue idempotency. Future handlers own downstream idempotency for their side effects. [Worker operations](docs/BACKGROUND-WORKER.md)

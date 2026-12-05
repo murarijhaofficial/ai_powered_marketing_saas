@@ -91,6 +91,9 @@ importers:
       '@marketing/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@marketing/db':
+        specifier: workspace:*
+        version: link:../../packages/db
 
   packages/config:
     dependencies:
@@ -105,6 +108,9 @@ importers:
       '@marketing/config':
         specifier: workspace:*
         version: link:../config
+      '@marketing/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)

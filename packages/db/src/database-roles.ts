@@ -16,8 +16,9 @@ export const databaseRoles = {
 } as const;
 
 export const shardReader = "shard_reader";
+export const jobDatabaseRoles = { control: "control_job_worker", tenant: "shard_job_worker" } as const;
 
-export function verifyNeonEndpoint(endpoint: DatabaseEndpoint, stream: MigrationStream, kind: "migration" | "primary" | "replica",
+export function verifyNeonEndpoint(endpoint: DatabaseEndpoint, stream: MigrationStream, kind: "migration" | "primary" | "replica" | "jobs",
   developmentHost?: string) {
   const url = new URL(endpoint.connectionString);
   if (!url.hostname.endsWith(".neon.tech")) return;
@@ -26,7 +27,7 @@ export function verifyNeonEndpoint(endpoint: DatabaseEndpoint, stream: Migration
   const [label, ...domain] = url.hostname.split(".");
   const pooled = label?.endsWith("-pooler");
   const role = decodeURIComponent(url.username);
-  const validRole = kind === "migration" ? role === roles.restricted.migrator
+  const validRole = kind === "jobs" ? role === jobDatabaseRoles[stream] : kind === "migration" ? role === roles.restricted.migrator
     : role === roles.restricted.runtime || (stream === "tenant" && kind === "replica" && role === shardReader);
   const database = decodeURIComponent(url.pathname.slice(1));
   const validDatabase = stream === "control" ? database === roles.database : /^marketing_shard_\d+$/.test(database);

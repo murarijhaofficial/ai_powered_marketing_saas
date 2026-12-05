@@ -7,3 +7,5 @@ export type { JsonObject, WorkspaceSettings } from "./workspace-settings.ts";
 export { createControlAuth } from "./auth.ts";
 export type { AuthStore } from "./auth.ts";
 export type { TenantManagement } from "./tenant-management.ts";
+export { createJobWorkerStore } from "./job-worker.ts";
+export type { ClaimedJob, JobResult, JobShard, JobWorkerStore, SettledJobStatus } from "./job-worker.ts";

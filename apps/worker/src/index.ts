@@ -1,22 +1,47 @@
-import { readWorkerEnv } from "@marketing/config";
+import { readWorkerEnv, readWorkerQueueEnv } from "@marketing/config";
+import { createJobWorkerStore } from "@marketing/db";
+import { createWorkerRunner } from "./runner.ts";
 import { createWorkerServer } from "./server.ts";
+
+function log(event: string, data: Record<string, unknown> = {}) {
+  console.info(JSON.stringify({ service: "worker", event, ...data }));
+}
 
 function start() {
   const env = readWorkerEnv(process.env);
-  const server = createWorkerServer();
+  const options = readWorkerQueueEnv(process.env);
+  const configured = process.env.WORKER_DIRECTORY_URL !== undefined || process.env.DB_SHARD_ENDPOINT_REFS !== undefined;
+  if (!configured && env.NODE_ENV === "production") throw new Error("Invalid environment variables: WORKER_DIRECTORY_URL, DB_SHARD_ENDPOINT_REFS");
+  const runner = configured ? createWorkerRunner(createJobWorkerStore(process.env), options, log) : undefined;
+  const server = createWorkerServer(() => runner?.ready() ?? false);
+  let stopping = false;
 
   server.once("error", () => {
-    console.error(JSON.stringify({ service: "worker", event: "server_error" }));
     process.exitCode = 1;
+    log("server_error");
+    shutdown();
   });
-  server.listen(env.WORKER_HEALTH_PORT, "127.0.0.1", () => {
-    console.info(JSON.stringify({ service: "worker", event: "listening", port: env.WORKER_HEALTH_PORT }));
+  server.listen(env.WORKER_HEALTH_PORT, env.WORKER_HEALTH_HOST, () => {
+    log("listening", { port: env.WORKER_HEALTH_PORT });
   });
 
   function shutdown() {
-    const deadline = setTimeout(() => server.closeAllConnections(), 5_000);
+    if (stopping) return;
+    stopping = true;
+    const deadline = setTimeout(() => {
+      log("shutdown_deadline");
+      process.exit(1);
+    }, options.WORKER_SHUTDOWN_MS + 1_000);
     deadline.unref();
-    server.close(() => clearTimeout(deadline));
+    const closed = new Promise<void>((resolve) => { server.close(() => resolve()); });
+    server.closeAllConnections();
+    void Promise.all([runner?.stop(), closed]).then(() => {
+      clearTimeout(deadline);
+      log("stopped");
+    }).catch(() => {
+      process.exitCode = 1;
+      log("shutdown_error");
+    });
   }
 
   process.once("SIGTERM", shutdown);

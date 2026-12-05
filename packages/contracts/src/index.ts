@@ -1,6 +1,6 @@
 export type HealthResponse =
   | { service: "api" | "web" | "worker"; status: "ok" }
-  | { service: "api"; status: "ready" | "unavailable" };
+  | { service: "api" | "worker"; status: "ready" | "unavailable" };
 
 export interface ApiError {
   error: {
@@ -13,3 +13,6 @@ export interface ApiError {
 }
 
 export const healthHeaders = { "Cache-Control": "no-store" } as const;
+
+export { parseJob, probeJobType } from "./jobs.ts";
+export type { JobPayloads, JobType, RegisteredJob } from "./jobs.ts";

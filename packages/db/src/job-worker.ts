@@ -1,0 +1,126 @@
+import { readDatabaseEndpoint, readDatabaseTuning, readShardEndpoints } from "@marketing/config";
+import type { DatabaseEndpoint } from "@marketing/config";
+import { sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
+import { createPrimaryConnection } from "./connection.ts";
+import type { DatabaseSession } from "./connection.ts";
+import { jobDatabaseRoles, verifyNeonEndpoint } from "./database-roles.ts";
+import { databaseError, failure } from "./errors.ts";
+import { createPoolCache } from "./pool-cache.ts";
+import { requireRestrictedRole, schemaVersion } from "./schema-version.ts";
+import type { MigrationStream } from "./schema-version.ts";
+
+export type JobShard = { id: string; reference: string };
+export type ClaimedJob = {
+  id: string;
+  organizationId: string;
+  workspaceId: string;
+  actorId: string;
+  routingVersion: number;
+  type: string;
+  version: number;
+  payload: unknown;
+  idempotencyKey: string;
+  correlationId: string;
+  leaseToken: string;
+  attempt: number;
+  routeEnabled: boolean;
+};
+
+export type JobFailure = "invalid_job" | "permission_revoked" | "route_unavailable" | "handler_failed" | "handler_error" | "timeout";
+export type JobResult = { outcome: "success" } | { outcome: "permanent" | "retry"; reason: JobFailure };
+export type SettledJobStatus = "succeeded" | "failed" | "retrying" | "cancelled" | "dead_lettered";
+type Authorization = "allowed" | "unavailable" | "denied";
+
+function verifyWorkerEndpoint(endpoint: DatabaseEndpoint, stream: MigrationStream) {
+  if (decodeURIComponent(new URL(endpoint.connectionString).username) !== jobDatabaseRoles[stream]) throw failure("configuration");
+  verifyNeonEndpoint(endpoint, stream, "jobs");
+}
+
+async function requireQueueSchema(db: DatabaseSession, stream: MigrationStream) {
+  await requireRestrictedRole(db, [jobDatabaseRoles[stream]]);
+  const ledger = stream === "control" ? sql`control_meta.migration_history` : sql`tenant_meta.migration_history`;
+  const { rows: [row] } = await db.execute<{ version: number; writable: boolean }>(sql`
+    select max(version) as version, not pg_is_in_recovery() and current_setting('transaction_read_only') = 'off' as writable
+    from ${ledger}`);
+  if (!row?.writable) throw failure("read_only");
+  if (row.version !== schemaVersion[stream]) throw failure("schema_version");
+}
+
+export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
+  const tuning = readDatabaseTuning(env);
+  const endpoint = readDatabaseEndpoint(env, "WORKER_DIRECTORY_URL");
+  const endpoints = readShardEndpoints(env);
+  if (!endpoints.size) throw failure("configuration");
+  verifyWorkerEndpoint(endpoint, "control");
+  for (const shard of endpoints.values()) verifyWorkerEndpoint(shard, "tenant");
+  const directory = createPrimaryConnection(endpoint, tuning);
+  const cache = createPoolCache(tuning.DB_SHARD_POOL_CACHE_MAX);
+  let allowed = new Map<string, string>();
+  let closing: Promise<void> | undefined;
+
+  function control<T>(run: (db: DatabaseSession) => Promise<T>) {
+    return directory.transaction(false, async (db) => {
+      await requireQueueSchema(db, "control");
+      return run(db);
+    }).catch((cause: unknown) => { throw databaseError(cause); });
+  }
+
+  function onShard<T>(shard: JobShard, run: (db: DatabaseSession) => Promise<T>) {
+    const endpoint = endpoints.get(shard.reference);
+    if (!endpoint || allowed.get(shard.id) !== shard.reference) return Promise.reject(failure("configuration"));
+    return cache.use(shard.reference, () => createPrimaryConnection(endpoint, tuning), (connection) =>
+      connection.transaction(false, async (db) => {
+        await requireQueueSchema(db, "tenant");
+        const { rows: [identity] } = await db.execute<{ matches: boolean }>(
+          sql`select tenant_jobs.identity_matches(${shard.id}::uuid) as matches`);
+        if (!identity?.matches) throw failure("stale_route");
+        return run(db);
+      })).catch((cause: unknown) => { throw databaseError(cause); });
+  }
+
+  async function value<T>(db: DatabaseSession, query: SQL) {
+    const { rows: [row] } = await db.execute<{ value: T }>(query);
+    if (!row) throw failure("unexpected");
+    return row.value;
+  }
+
+  return {
+    async refreshShards() {
+      const shards = await control(async (db) => (await db.execute<JobShard>(sql`select * from job_directory.shards()`)).rows);
+      const assigned = shards.filter(({ reference }) => endpoints.has(reference));
+      allowed = new Map(assigned.map(({ id, reference }) => [id, reference]));
+      return assigned;
+    },
+    authorize: (shard: JobShard, job: ClaimedJob) =>
+      control((db) => value<Authorization>(db, sql`select job_directory.authorize(${job.actorId}::uuid, ${job.organizationId}::uuid,
+        ${job.workspaceId}::uuid, ${shard.id}::uuid, ${job.routingVersion}::integer, ${shard.reference}) as value`)),
+    async check(shard: JobShard) {
+      return onShard(shard, (db) => value<boolean>(db, sql`
+        select has_function_privilege(current_user, 'tenant_jobs.claim(text,integer,integer)', 'EXECUTE') as value`));
+    },
+    claim: (shard: JobShard, worker: string, lease: number, timeout: number) =>
+      onShard(shard, (db) => value<ClaimedJob | null>(db,
+        sql`select tenant_jobs.claim(${worker}, ${lease}::integer, ${timeout}::integer) as value`)),
+    renew: (shard: JobShard, job: ClaimedJob, worker: string, lease: number) =>
+      onShard(shard, (db) => value<boolean>(db,
+        sql`select tenant_jobs.renew(${job.id}::uuid, ${job.leaseToken}::uuid, ${worker}, ${lease}::integer) as value`)),
+    finish: (shard: JobShard, job: ClaimedJob, worker: string, result: JobResult, base: number, cap: number) =>
+      onShard(shard, (db) => value<SettledJobStatus | null>(db, sql`
+        select tenant_jobs.finish(${job.id}::uuid, ${job.leaseToken}::uuid, ${worker}, ${result.outcome},
+          ${"reason" in result ? result.reason : null}, ${base}::integer, ${cap}::integer) as value`)),
+    recover: (shard: JobShard, base: number, cap: number) =>
+      onShard(shard, async (db) => (await db.execute<{ status: SettledJobStatus; total: number }>(
+        sql`select * from tenant_jobs.recover(${base}::integer, ${cap}::integer)`)).rows),
+    metrics: (shard: JobShard) => onShard(shard, async (db) => (await db.execute<{
+      pending: number; oldest_pending_ms: number; dead_lettered: number;
+    }>(sql`select * from tenant_jobs.metrics()`)).rows[0]),
+    prune: (shard: JobShard) => onShard(shard, (db) => value<number>(db, sql`select tenant_jobs.prune() as value`)),
+    close() {
+      closing ??= Promise.all([directory.close(), cache.close()]).then(() => undefined);
+      return closing;
+    },
+  };
+}
+
+export type JobWorkerStore = ReturnType<typeof createJobWorkerStore>;

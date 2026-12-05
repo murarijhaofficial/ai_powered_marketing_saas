@@ -37,6 +37,8 @@ DB_MIGRATION_APPLY=1 node --env-file=apps/api/.env --env-file=.env.migrations pa
 
 In PowerShell, set `$env:DB_MIGRATION_APPLY = "1"` immediately before the initializer and run `Remove-Item Env:DB_MIGRATION_APPLY` afterward. Keep the flag and direct URLs out of the API and worker environments.
 
+F05.1 adds control version 8 and tenant version 4. Provision the worker logins before applying these migrations, since the migrations grant worker access only to roles that already exist. The worker requires both new versions. Existing API read and write paths still accept prior supported versions. Queue production requires tenant version 4. Review the [worker grants and migration procedure](BACKGROUND-WORKER.md#database-setup) before a separately authorized rollout.
+
 For future changes, explicitly test and release the required runtime version range before migrating a live fleet. Expand additively, backfill in resumable batches, verify every shard, switch readers and writers, and contract after retiring the old callers and establishing a recovery point. Use separately reviewed procedures for destructive changes and statements that require a transaction break.
 
 On failure, retain the stream, version and error category. Re-run status on a new connection before retrying since a lost commit response can leave the migration applied. Transactional failures roll back both SQL and ledger. Correct an applied migration with a new forward migration. For data loss or unsafe changes, pause writes and restore a verified recovery branch, then reconcile later operations. [Disaster recovery](DISASTER-RECOVERY.md)

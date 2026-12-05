@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import { readDatabaseEndpoint, readDatabaseTuning, readShardEndpoints } from "@marketing/config";
+import { readDatabaseEndpoint, readDatabaseTuning, readJobDefaults, readShardEndpoints } from "@marketing/config";
 import { sql } from "drizzle-orm";
 import { createAuthStore } from "./auth.ts";
 import { createPrimaryConnection, createReplicaConnection } from "./connection.ts";
@@ -17,15 +17,18 @@ import { authorizedScope, canonicalWorkspaceScope, canonicalWorkspaceTarget, ten
 import type { TenantContext, WorkspaceScope } from "./tenant-context.ts";
 import { createWorkspaceSettingsScope } from "./workspace-settings.ts";
 import type { WorkspaceSettings } from "./workspace-settings.ts";
+import { createWorkspaceJobs } from "./workspace-jobs.ts";
+import type { WorkspaceJobs } from "./workspace-jobs.ts";
 
 export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
 export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
 const activeTenant = new AsyncLocalStorage<TenantContext>();
-type WorkspaceOperation<T> = (repositories: { settings: WorkspaceSettings }) => Promise<T>;
+type WorkspaceOperation<T> = (repositories: { settings: WorkspaceSettings; jobs: WorkspaceJobs }) => Promise<T>;
 type WorkspaceTarget = Omit<WorkspaceScope, "actorId">;
 
 export function createTenantRouter(env: NodeJS.ProcessEnv) {
   const tuning = readDatabaseTuning(env);
+  const { JOB_DEFAULT_MAX_ATTEMPTS } = readJobDefaults(env);
   const endpoints = readShardEndpoints(env);
   if (endpoints.size === 0) throw failure("configuration");
   const directoryEndpoint = readDatabaseEndpoint(env, "DATABASE_URL");
@@ -91,9 +94,10 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
           where organization_id = ${scope.organizationId}::uuid and id = ${scope.workspaceId}::uuid`);
         if (!workspace.rows.length) throw failure("permission");
         const repositories = createWorkspaceSettingsScope(db, scope.organizationId, scope.workspaceId, writable);
+        const jobs = createWorkspaceJobs(db, authorizedScope(context), route, JOB_DEFAULT_MAX_ATTEMPTS, repositories.execute);
         entered = true;
         try {
-          const result = await activeTenant.run(context, () => run({ settings: repositories.settings }));
+          const result = await activeTenant.run(context, () => run({ settings: repositories.settings, jobs }));
           repositories.finish();
           return result;
         } catch (error) {

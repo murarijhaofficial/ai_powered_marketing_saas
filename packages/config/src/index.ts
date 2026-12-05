@@ -67,6 +67,7 @@ const apiEnv = z.object({
 const workerEnv = z.object({
   NODE_ENV: nodeEnv,
   WORKER_HEALTH_PORT: port.default(4001),
+  WORKER_HEALTH_HOST: z.enum(["127.0.0.1", "0.0.0.0"]).default("127.0.0.1"),
 });
 
 const webEnv = z.object({
@@ -120,6 +121,31 @@ export function readDatabaseEndpoint(raw: NodeJS.ProcessEnv, name: string, direc
 
 function boundedInteger(min: number, max: number) {
   return z.string().regex(/^\d{1,8}$/).transform(Number).pipe(z.number().int().min(min).max(max));
+}
+
+const workerQueue = z.object({
+  WORKER_ID: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
+  WORKER_POLL_MS: boundedInteger(25, 60_000).default(1_000),
+  WORKER_CONCURRENCY: boundedInteger(1, 32).default(2),
+  WORKER_LEASE_MS: boundedInteger(1_000, 600_000).default(30_000),
+  WORKER_HEARTBEAT_MS: boundedInteger(100, 120_000).default(5_000),
+  WORKER_JOB_TIMEOUT_MS: boundedInteger(100, 900_000).default(60_000),
+  WORKER_BACKOFF_BASE_MS: boundedInteger(100, 60_000).default(1_000),
+  WORKER_BACKOFF_CAP_MS: boundedInteger(100, 3_600_000).default(60_000),
+  WORKER_SHUTDOWN_MS: boundedInteger(100, 120_000).default(10_000),
+}).superRefine((env, context) => {
+  if (env.WORKER_HEARTBEAT_MS * 3 > env.WORKER_LEASE_MS) {
+    context.addIssue({ code: "custom", path: ["WORKER_HEARTBEAT_MS"], message: "Heartbeat must fit three times within the lease" });
+  }
+  if (env.WORKER_BACKOFF_CAP_MS < env.WORKER_BACKOFF_BASE_MS) {
+    context.addIssue({ code: "custom", path: ["WORKER_BACKOFF_CAP_MS"], message: "Backoff cap must cover the base" });
+  }
+});
+
+const jobDefaults = z.object({ JOB_DEFAULT_MAX_ATTEMPTS: boundedInteger(1, 20).default(5) });
+
+export function readJobDefaults(raw: NodeJS.ProcessEnv) {
+  return parseEnv(jobDefaults, raw);
 }
 
 const databaseTuning = z.object({
@@ -181,6 +207,16 @@ export function readAuthEnv(raw: NodeJS.ProcessEnv) {
 export function readWorkerEnv(raw: NodeJS.ProcessEnv) {
   rejectMigrationCredentials(raw);
   return parseEnv(workerEnv, raw);
+}
+
+export function readWorkerQueueEnv(raw: NodeJS.ProcessEnv) {
+  rejectMigrationCredentials(raw);
+  const options = parseEnv(workerQueue, raw);
+  const database = readDatabaseTuning(raw);
+  if (options.WORKER_HEARTBEAT_MS + database.DB_STATEMENT_TIMEOUT_MS + database.DB_CONNECT_TIMEOUT_MS >= options.WORKER_LEASE_MS) {
+    throw new Error("Invalid environment variables: WORKER_LEASE_MS, WORKER_HEARTBEAT_MS, DB_STATEMENT_TIMEOUT_MS, DB_CONNECT_TIMEOUT_MS");
+  }
+  return options;
 }
 
 export function readWebEnv(raw: NodeJS.ProcessEnv) {

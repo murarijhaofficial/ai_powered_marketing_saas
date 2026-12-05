@@ -12,7 +12,7 @@ import { newSessionToken, readSessionDigest, sessionCookie } from "../../apps/ap
 import { createLocalEmailDelivery } from "../../apps/api/dist/transactional-email.js";
 import { readDatabaseEndpoint } from "../../packages/config/dist/index.js";
 import {
-  AccessMode, createPrimaryConnection, createTenantRouter, databaseError, tenantContextFromAuthorization,
+  AccessMode, createJobWorkerStore, createPrimaryConnection, createTenantRouter, databaseError, tenantContextFromAuthorization,
 } from "../../packages/db/dist/index.js";
 import { checkDevelopmentDatabases, initializeDevelopmentShard } from "../../packages/db/dist/development-shard.js";
 import { loadMigrationPlan, migrate } from "../../packages/db/dist/migrations.js";
@@ -29,6 +29,93 @@ function localUrl(name) {
   return url;
 }
 
+async function verifyWorkerProcess(t, env, enqueue, row, cancel, setActorDisabled) {
+  const entry = new URL("../../apps/worker/dist/index.js", import.meta.url);
+  const settings = { ...env, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    WORKER_POLL_MS: "50", WORKER_CONCURRENCY: "1", WORKER_LEASE_MS: "1500", WORKER_HEARTBEAT_MS: "200",
+    WORKER_JOB_TIMEOUT_MS: "4000", WORKER_BACKOFF_BASE_MS: "100", WORKER_BACKOFF_CAP_MS: "100", WORKER_SHUTDOWN_MS: "3500" };
+  async function waitFor(check, label) {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      if (await check()) return;
+      await setTimeout(50);
+    }
+    assert.fail(`Timed out waiting for ${label}`);
+  }
+  async function start(id, overrides = {}, drain = false) {
+    const portProbe = createServer().listen(0, "127.0.0.1");
+    await once(portProbe, "listening");
+    const { port } = portProbe.address();
+    await new Promise((resolve) => portProbe.close(resolve));
+    // Windows terminates Node for kill(SIGTERM). Dispatch the same registered handler over IPC for the drain case.
+    const ipc = drain && process.platform === "win32";
+    const args = ipc ? ["--input-type=module", "--eval",
+      `await import(${JSON.stringify(entry.href)}); process.once('message', () => { process.disconnect(); process.emit('SIGTERM'); });`]
+      : [fileURLToPath(entry)];
+    const child = spawn(process.execPath, args, {
+      env: { ...settings, ...overrides, WORKER_HEALTH_PORT: String(port), WORKER_ID: id },
+      stdio: ["ignore", "ignore", "ignore", ...(ipc ? ["ipc"] : [])],
+    });
+    const stopped = once(child, "close");
+    t.after(async () => { child.kill("SIGKILL"); await stopped; });
+    await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/health/ready`).catch(() => null))?.ok, "worker readiness");
+    return { child, stopped, shutdown() { if (ipc) child.send("shutdown"); else child.kill("SIGTERM"); } };
+  }
+  const probe = (delayMs, result = "success") => ({ type: "internal.probe", version: 1, payload: { result, delayMs },
+    correlationId: randomUUID(), idempotencyKey: randomUUID(), maxAttempts: 2 });
+
+  const worker = await start("process_first", {}, true);
+  const slow = await enqueue(probe(2200));
+  await waitFor(async () => (await row(slow)).worker_id === "process_first", "first claim");
+  const claimed = await row(slow);
+  await waitFor(async () => (await row(slow)).lease_expires_at > claimed.lease_expires_at, "heartbeat renewal");
+  worker.shutdown();
+  assert.deepEqual(await worker.stopped, [0, null]);
+  assert.equal((await row(slow)).status, "succeeded");
+  assert.equal((await row(slow)).attempts, 1);
+
+  const crashing = await start("process_crash");
+  const recoverable = await enqueue(probe(2250));
+  await waitFor(async () => (await row(recoverable)).worker_id === "process_crash", "claim before crash");
+  crashing.child.kill("SIGKILL");
+  await crashing.stopped;
+  const replacement = await start("process_replacement");
+  await waitFor(async () => (await row(recoverable)).status === "succeeded", "crash recovery");
+  assert.equal((await row(recoverable)).attempts, 2);
+  const retrying = await enqueue(probe(0, "retry"));
+  await waitFor(async () => (await row(retrying)).status === "dead_lettered", "retry exhaustion");
+  const permanent = await enqueue(probe(0, "permanent"));
+  await waitFor(async () => (await row(permanent)).status === "failed", "permanent failure");
+  const cancelled = await enqueue(probe(3000));
+  await waitFor(async () => (await row(cancelled)).worker_id === "process_replacement", "claim before cancellation");
+  assert.equal(await cancel(cancelled), true);
+  await waitFor(async () => (await row(cancelled)).status === "cancelled", "running cancellation");
+  const revoked = await enqueue(probe(3000));
+  await waitFor(async () => (await row(revoked)).worker_id === "process_replacement", "claim before authorization revocation");
+  await setActorDisabled(true);
+  try {
+    await waitFor(async () => (await row(revoked)).status === "failed", "running authorization revocation");
+    assert.equal((await row(revoked)).failure_code, "permission_revoked");
+  } finally {
+    await setActorDisabled(false);
+  }
+  replacement.child.kill("SIGKILL");
+  await replacement.stopped;
+
+  const limited = await start("process_deadline", { WORKER_JOB_TIMEOUT_MS: "300", WORKER_SHUTDOWN_MS: "100" }, true);
+  const timeout = await enqueue({ ...probe(1000), maxAttempts: 1 });
+  await waitFor(async () => (await row(timeout)).status === "dead_lettered", "handler timeout");
+  assert.equal((await row(timeout)).failure_code, "timeout");
+  const interrupted = await enqueue(probe(2250));
+  await waitFor(async () => (await row(interrupted)).worker_id === "process_deadline", "claim before drain deadline");
+  limited.shutdown();
+  assert.deepEqual(await limited.stopped, [0, null]);
+  assert.equal((await row(interrupted)).status, "running");
+  const finalWorker = await start("process_final");
+  await waitFor(async () => (await row(interrupted)).status === "succeeded", "recovery after drain deadline");
+  finalWorker.child.kill("SIGKILL");
+  await finalWorker.stopped;
+}
+
 test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000 }, async (t) => {
   const adminUrl = localUrl("TEST_DATABASE_URL");
   const standbyUrl = process.env.TEST_DATABASE_REPLICA_URL ? localUrl("TEST_DATABASE_REPLICA_URL") : undefined;
@@ -40,9 +127,11 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   const shardIds = [randomUUID(), randomUUID()];
   const orgs = [randomUUID(), randomUUID(), randomUUID()];
   const spaces = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const controlWorkerRole = "control_job_worker";
+  const shardWorkerRole = "shard_job_worker";
   const roles = ["control_migrator", "control_runtime", "shard_migrator", "shard_runtime", "shard_reader"];
   const legacyTenant = ["marketing_tenant_migrator", "marketing_tenant_runtime"];
-  const passwords = new Map([...roles, ...legacyTenant].map((role) => [role, randomBytes(24).toString("hex")]));
+  const passwords = new Map([...roles, ...legacyTenant, controlWorkerRole, shardWorkerRole].map((role) => [role, randomBytes(24).toString("hex")]));
   const dbs = [];
   const installedRoles = [];
   const connections = [];
@@ -63,8 +152,9 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${passwords.get(role)}'`);
     installedRoles.push(role);
   }
-  for (const [db, allowed] of [[controlDb, roles.slice(0, 2)], [upgradeDb, roles.slice(0, 2)],
-    [shardA, roles.slice(2)], [shardB, roles.slice(2)]]) {
+  const controlRoles = [...roles.slice(0, 2), controlWorkerRole];
+  const shardRoles = [...roles.slice(2), shardWorkerRole];
+  for (const [db, allowed] of [[controlDb, controlRoles], [upgradeDb, controlRoles], [shardA, shardRoles], [shardB, shardRoles]]) {
     await admin.query(`CREATE DATABASE "${db}"`);
     dbs.push(db);
     await admin.query(`REVOKE CONNECT, TEMP ON DATABASE "${db}" FROM PUBLIC`);
@@ -224,6 +314,193 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   const b = context(orgs[2], spaces[2]);
   const get = ({ settings }) => settings.get();
 
+  await t.test("F05.1 isolates queue producers, restricts workers, and fences claims and retries", async (queueTest) => {
+    const actor = randomUUID();
+    const scope = { actorId: actor, organizationId: orgs[2], workspaceId: spaces[2] };
+    const sibling = { ...scope, workspaceId: spaces[3] };
+    await control.query("insert into control.actors (id) values ($1)", [actor]);
+    await control.query("insert into control.organization_memberships values ($1, $2, 'admin')", [scope.organizationId, actor]);
+    const workerEnv = { NODE_ENV: "test", WORKER_DIRECTORY_URL: url(controlDb, controlWorkerRole),
+      DB_SHARD_ENDPOINT_REFS: primaryRef.join(","), DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "200",
+      DB_CONNECT_TIMEOUT_MS: "500", [primaryRef[0]]: url(shardA, shardWorkerRole), [primaryRef[1]]: url(shardB, shardWorkerRole) };
+    function workerStore(overrides = {}) {
+      const store = createJobWorkerStore({ ...workerEnv, ...overrides });
+      routers.push(store);
+      return store;
+    }
+    const first = workerStore();
+    const second = workerStore();
+    const shards = await first.refreshShards();
+    assert.deepEqual(await second.refreshShards(), shards);
+    const shard = shards.find(({ id }) => id === shardIds[1]);
+    const wrong = workerStore({ [primaryRef[1]]: url(shardA, shardWorkerRole) });
+    await wrong.refreshShards();
+    await assert.rejects(wrong.claim(shard, "worker_a", 1000, 3000), { category: "stale_route" });
+    await assert.rejects(first.claim({ ...shard, reference: primaryRef[0] }, "worker_a", 1000, 3000), { category: "configuration" });
+    assert.throws(() => workerStore({ [primaryRef[1]]: url(shardB, roles[3]) }), { category: "configuration" });
+
+    const controlWorker = await connect(url(controlDb, controlWorkerRole));
+    const shardWorker = await connect(url(shardB, shardWorkerRole));
+    const producer = await connect(url(shardB, roles[3]));
+    const reader = await connect(url(shardB, roles[4]));
+    for (const [client, statement] of [[controlWorker, "select * from control.auth_sessions"],
+      [controlWorker, "select * from control.shards"], [controlWorker, "create schema worker_ddl"],
+      [shardWorker, "select * from tenant.workspaces"], [shardWorker, "select * from tenant_jobs.jobs"],
+      [shardWorker, "delete from tenant_jobs.jobs"], [shardWorker, "create temp table worker_temp (n int)"],
+      [shardWorker, "select tenant_jobs.settle(null, null, null, 'expired', null, 100, 100)"],
+      [shardWorker, "select tenant_jobs.cancel(null, null, null)"], [producer, "select * from tenant_jobs.jobs"],
+      [producer, "select tenant_jobs.claim('fixture', 1000, 3000)"], [reader, "select tenant_jobs.claim('fixture', 1000, 3000)"]]) {
+      await assert.rejects(client.query(statement), { code: "42501" });
+    }
+    await admin.query(`GRANT TEMP ON DATABASE "${shardB}" TO ${shardWorkerRole}`);
+    try {
+      await assert.rejects(first.check(shard), { category: "permission" });
+    } finally {
+      await admin.query(`REVOKE TEMP ON DATABASE "${shardB}" FROM ${shardWorkerRole}`);
+    }
+
+    const input = (extra = {}) => ({ type: "internal.probe", version: 1, payload: { result: "success", delayMs: 0 },
+      idempotencyKey: randomUUID(), correlationId: randomUUID(), ...extra });
+    const concurrentProducer = router();
+    const enqueue = (job, target = scope, producerRouter = main) =>
+      producerRouter.transactionForActor(target, AccessMode.WRITE, ({ jobs }) => jobs.enqueue(job));
+    const cancel = (id, target = scope) => main.transactionForActor(target, AccessMode.WRITE, ({ jobs }) => jobs.cancel(id));
+    const row = async (id) => (await ownerB.query("select * from tenant_jobs.jobs where id = $1", [id])).rows[0];
+    const claim = (store = first, worker = "worker_a") => store.claim(shard, worker, 1000, 3000);
+    const success = { outcome: "success" };
+    const retry = { outcome: "retry", reason: "handler_failed" };
+    const finish = (job, result = success, worker = "worker_a") => first.finish(shard, job, worker, result, 100, 100);
+    const recover = () => first.recover(shard, 100, 100);
+    const expire = (id) => ownerB.query("update tenant_jobs.jobs set lease_expires_at = clock_timestamp() where id = $1", [id]);
+    const due = (id) => ownerB.query("update tenant_jobs.jobs set run_at = clock_timestamp() where id = $1", [id]);
+
+    const rolledBack = input();
+    await assert.rejects(main.transactionForActor(scope, AccessMode.WRITE, async ({ jobs }) => {
+      await jobs.enqueue(rolledBack);
+      throw new Error("rollback fixture");
+    }), { category: "unexpected" });
+    assert.equal((await ownerB.query("select id from tenant_jobs.jobs where idempotency_key = $1", [rolledBack.idempotencyKey])).rowCount, 0);
+    await assert.rejects(main.transactionForActor(scope, AccessMode.CONSISTENT_READ, ({ jobs }) => jobs.enqueue(input())), { category: "read_only" });
+    const shared = input({ maxAttempts: 2 });
+    const [id, duplicate] = await Promise.all([enqueue(shared), enqueue(shared, scope, concurrentProducer)]);
+    assert.equal(duplicate, id);
+    assert.equal(await enqueue({ ...shared, correlationId: randomUUID() }), id);
+    assert.equal((await row(id)).correlation_id, shared.correlationId);
+    await assert.rejects(enqueue({ ...shared, priority: 1 }), { category: "idempotency_conflict" });
+    const siblingId = await enqueue(shared, sibling);
+    assert.notEqual(siblingId, id);
+    assert.equal(await cancel(id, sibling), false);
+    assert.equal(await cancel(siblingId, sibling), true);
+    const scheduled = await enqueue(input({ scheduledAt: new Date(Date.now() + 60_000), priority: 9 }));
+
+    const [mine, theirs] = await Promise.all([claim(), claim(second, "worker_b")]);
+    const job = mine ?? theirs;
+    const holder = mine ? "worker_a" : "worker_b";
+    assert.equal(Number(Boolean(mine)) + Number(Boolean(theirs)), 1);
+    assert.equal(job.id, id);
+    assert.equal(await first.authorize(shard, job), "allowed");
+    assert.equal(await first.renew(shard, job, holder, 2000), true);
+    assert.equal(await first.renew(shard, { ...job, leaseToken: randomUUID() }, holder, 2000), false);
+    assert.equal(await finish(job, success, "wrong_worker"), null);
+    await expire(id);
+    assert.equal(await first.renew(shard, job, holder, 2000), false);
+    assert.equal(await finish(job, success, holder), null);
+    assert.deepEqual(await recover(), [{ status: "retrying", total: 1 }]);
+    const recovering = await row(id);
+    assert.equal(recovering.failure_code, "lease_expired");
+    assert.ok(recovering.run_at - recovering.updated_at >= 49 && recovering.run_at - recovering.updated_at <= 100);
+    await due(id);
+    const reclaimed = await claim();
+    assert.equal(reclaimed.attempt, 2);
+    assert.notEqual(reclaimed.leaseToken, job.leaseToken);
+    assert.equal(await finish(job, success, holder), null);
+    assert.equal(await finish(reclaimed, retry), "dead_lettered");
+    assert.equal((await row(id)).failure_code, "handler_failed");
+    assert.equal((await first.metrics(shard)).dead_lettered, 1);
+    assert.equal(await claim(), null);
+    assert.equal(await cancel(scheduled), true);
+
+    const locked = await enqueue(input());
+    const lockedClaim = await claim();
+    const { pid: workerPid } = (await shardWorker.query("select pg_backend_pid() as pid")).rows[0];
+    await ownerB.query("begin");
+    let renewal;
+    try {
+      await ownerB.query("select id from tenant_jobs.jobs where id = $1 for update", [locked]);
+      renewal = shardWorker.query("select tenant_jobs.renew($1, $2, 'worker_a', 2000) as renewed",
+        [locked, lockedClaim.leaseToken]);
+      let blocked = false;
+      for (let attempt = 0; attempt < 30 && !blocked; attempt++) {
+        blocked = (await admin.query("select cardinality(pg_blocking_pids($1)) > 0 as blocked", [workerPid])).rows[0].blocked;
+        if (!blocked) await setTimeout(10);
+      }
+      assert.equal(blocked, true);
+      await setTimeout(1100);
+    } finally {
+      await ownerB.query("rollback");
+    }
+    assert.equal((await renewal).rows[0].renewed, false);
+    assert.deepEqual(await recover(), [{ status: "retrying", total: 1 }]);
+    assert.equal(await cancel(locked), true);
+
+    const lower = await enqueue(input());
+    const higher = await enqueue(input({ priority: 9 }));
+    const priorityClaim = await claim();
+    const otherClaim = await claim(second, "worker_b");
+    assert.equal(priorityClaim.id, higher);
+    assert.equal(otherClaim.id, lower);
+    assert.equal(await finish(priorityClaim), "succeeded");
+    assert.equal(await finish(otherClaim, success, "worker_b"), "succeeded");
+    await ownerB.query("update tenant_jobs.jobs set completed_at = clock_timestamp() - interval '8 days' where id = any($1::uuid[])", [[id, lower]]);
+    assert.equal(await first.prune(shard), 1);
+    assert.equal(await row(lower), undefined);
+    assert.equal((await row(id)).status, "dead_lettered");
+    await ownerB.query("update tenant_jobs.jobs set completed_at = clock_timestamp() - interval '31 days' where id = $1", [id]);
+    assert.equal(await first.prune(shard), 1);
+    assert.equal(await row(id), undefined);
+
+    const retrying = await enqueue(input());
+    assert.equal(await finish(await claim(), retry), "retrying");
+    assert.equal(await cancel(retrying), true);
+    assert.equal((await row(retrying)).failure_code, null);
+    const cancelled = await enqueue(input());
+    const running = await claim();
+    assert.equal(await cancel(cancelled), true);
+    assert.equal(await first.renew(shard, running, "worker_a", 1000), false);
+    assert.equal(await finish(running), "cancelled");
+
+    const fenced = await enqueue(input({ maxAttempts: 1 }));
+    const oldRoute = await claim();
+    await ownerB.query("update tenant.organization_routes set enabled = false where organization_id = $1", [scope.organizationId]);
+    try {
+      assert.equal(await first.renew(shard, oldRoute, "worker_a", 1000), false);
+      assert.equal(await finish(oldRoute), "dead_lettered");
+      assert.equal((await row(fenced)).failure_code, "route_unavailable");
+    } finally {
+      await ownerB.query("update tenant.organization_routes set enabled = true where organization_id = $1", [scope.organizationId]);
+    }
+    const revoked = await enqueue(input());
+    const revokedJob = await claim();
+    assert.equal(await first.authorize(shard, { ...revokedJob, routingVersion: revokedJob.routingVersion + 1 }), "unavailable");
+    await control.query("update control.shards set primary_ref = 'DB_SHARD_JOB_FENCE_URL' where id = $1", [shard.id]);
+    try {
+      assert.equal(await first.authorize(shard, revokedJob), "unavailable");
+    } finally {
+      await control.query("update control.shards set primary_ref = $1 where id = $2", [shard.reference, shard.id]);
+    }
+    const setActorDisabled = (disabled) => control.query(
+      "update control.actors set disabled_at = case when $2 then clock_timestamp() end where id = $1", [actor, disabled]);
+    await setActorDisabled(true);
+    assert.equal(await first.authorize(shard, revokedJob), "denied");
+    assert.equal(await finish(revokedJob, { outcome: "permanent", reason: "permission_revoked" }), "failed");
+    assert.equal((await row(revoked)).failure_code, "permission_revoked");
+    await setActorDisabled(false);
+
+    await queueTest.test("built worker renews, drains, and recovers after process death", async (processTest) => {
+      await verifyWorkerProcess(processTest, workerEnv, enqueue, row, cancel, setActorDisabled);
+    });
+  });
+
   await t.test("reads two shards, pins primary transactions, rejects unknown tenants and disallows nesting", async () => {
     assert.equal(await main.check(), true);
     assert.deepEqual(await main.transaction(a, AccessMode.CONSISTENT_READ, get), { fixture: 0 });
@@ -296,7 +573,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
 
     const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
     try {
-  assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6, 7]);
+      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6, 7, 8]);
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
@@ -348,7 +625,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     }
     const status = await migrate("control", "status", migrationEnv);
     assert.deepEqual(status.map(({ version, status }) => [version, status]),
-      [1, 2, 3, 4, 5, 6, 7].map((version) => [version, "applied"]));
+      [1, 2, 3, 4, 5, 6, 7, 8].map((version) => [version, "applied"]));
     const gate = (await control.query("delete from control_meta.migration_history where version >= 4 returning version, name, checksum")).rows;
     try {
       assert.equal(await main.check(), true);
@@ -1114,9 +1391,13 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
   });
 
   await t.test("fails closed on schema and route version mismatch and enforces the controlled cutover", async () => {
-    await ownerA.query("update tenant_meta.migration_history set version = 4 where version = 3");
-    await assert.rejects(main.transaction(a, AccessMode.CONSISTENT_READ, get), { category: "schema_version" });
-    await ownerA.query("update tenant_meta.migration_history set version = 3 where version = 4");
+    const latest = (await loadMigrationPlan("tenant")).at(-1).version;
+    await ownerA.query("update tenant_meta.migration_history set version = $1 where version = $2", [latest + 1, latest]);
+    try {
+      await assert.rejects(main.transaction(a, AccessMode.CONSISTENT_READ, get), { category: "schema_version" });
+    } finally {
+      await ownerA.query("update tenant_meta.migration_history set version = $1 where version = $2", [latest, latest + 1]);
+    }
     await ownerA.query("alter table tenant.workspace_settings no force row level security");
     try {
       await assert.rejects(main.transaction(a, AccessMode.CONSISTENT_READ, get), { category: "permission" });

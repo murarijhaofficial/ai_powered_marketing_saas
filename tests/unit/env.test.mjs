@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readApiEnv, readWebEnv, readWorkerEnv } from "../../packages/config/dist/index.js";
+import { readApiEnv, readJobDefaults, readWebEnv, readWorkerEnv, readWorkerQueueEnv } from "../../packages/config/dist/index.js";
 
 test("API and worker reject migration credentials without reporting their values", () => {
   const secret = "synthetic-migration-secret";
@@ -12,8 +12,19 @@ test("API and worker reject migration credentials without reporting their values
 
 test("uses isolated app defaults and ignores unrelated process variables", () => {
   assert.deepEqual(readApiEnv({ UNRELATED: "ignored" }), { NODE_ENV: "development", PORT: 4000 });
-  assert.deepEqual(readWorkerEnv({}), { NODE_ENV: "development", WORKER_HEALTH_PORT: 4001 });
+  assert.deepEqual(readWorkerEnv({}), { NODE_ENV: "development", WORKER_HEALTH_PORT: 4001, WORKER_HEALTH_HOST: "127.0.0.1" });
   assert.deepEqual(readWebEnv({}), { NODE_ENV: "development", APP_NAME: "Marketing SaaS" });
+});
+
+test("validates worker timing, limits, identity and retry defaults", () => {
+  assert.equal(readWorkerQueueEnv({}).WORKER_CONCURRENCY, 2);
+  assert.equal(readJobDefaults({}).JOB_DEFAULT_MAX_ATTEMPTS, 5);
+  assert.throws(() => readJobDefaults({ JOB_DEFAULT_MAX_ATTEMPTS: "21" }), /JOB_DEFAULT_MAX_ATTEMPTS/);
+  assert.throws(() => readWorkerQueueEnv({ WORKER_CONCURRENCY: "100" }), /WORKER_CONCURRENCY/);
+  assert.throws(() => readWorkerQueueEnv({ WORKER_ID: "has spaces" }), /WORKER_ID/);
+  assert.throws(() => readWorkerQueueEnv({ WORKER_LEASE_MS: "1000" }), /WORKER_HEARTBEAT_MS/);
+  assert.throws(() => readWorkerQueueEnv({ DB_STATEMENT_TIMEOUT_MS: "60000" }), /WORKER_LEASE_MS/);
+  assert.throws(() => readWorkerQueueEnv({ WORKER_BACKOFF_BASE_MS: "500", WORKER_BACKOFF_CAP_MS: "200" }), /WORKER_BACKOFF_CAP_MS/);
 });
 
 test("validates decimal ports, runtime mode, and the web display name", () => {

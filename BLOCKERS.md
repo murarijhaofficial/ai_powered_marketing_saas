@@ -33,6 +33,30 @@ GRANT CREATE ON DATABASE marketing_shard_01 TO shard_migrator;
 | Verification steps | Follow the fixture and reader checks in the [F03 development runbook](docs/NEON-F03-MIGRATION.md#verify-and-resume). Keep hosted replica and independent hosted primary verification open until those resources are available and exercised. |
 | Status | Open. |
 
+## B-004 · F05.1 pnpm registry access in the local sandbox
+
+| Field | Detail |
+| --- | --- |
+| Current task | F05.1 local verification |
+| Observed failure | Registry requests failed with `EACCES`. The offline frozen install reported `[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION]` because it could not fetch package metadata. |
+| Cause | The sandbox blocked registry access needed by pnpm's lockfile policy check. |
+| Required external action | None remaining. The approved registry-enabled frozen install ran in the temporary verification checkout. |
+| Security considerations | The lockfile changes add two internal workspace links. The resolved third-party dependencies and repository dependency policies are unchanged. Only npm registry access was used for installation. |
+| Verification | pnpm verified all 314 lockfile entries and reused all 270 installed packages from the cache. |
+| Status | Resolved on 2026-12-05. |
+
+## B-005 · F05.1 Windows PostgreSQL launcher
+
+| Field | Detail |
+| --- | --- |
+| Current task | F05.1 disposable PostgreSQL verification |
+| Observed failure | `pg_ctl: could not create restricted token: error code 87` on startup. |
+| Cause | The Windows `pg_ctl start` launcher could not create a restricted process token in this session. |
+| Required external action | None. The local `postgres.exe` processes ran directly with explicit loopback listeners. |
+| Security considerations | Only the existing disposable test clusters were used. The standby streamed from the loopback primary. |
+| Verification | PostgreSQL 17.12 accepted local connections and the standby reported streaming WAL from the primary. |
+| Status | Resolved on 2026-12-05. |
+
 ## B-003 · Hosted Neon recovery readiness
 
 | Field | Detail |
