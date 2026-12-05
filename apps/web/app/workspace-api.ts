@@ -7,7 +7,7 @@ export class RequestError extends Error {
   readonly retryAfter: string | null;
 
   constructor(status: number, retryAfter: string | null) {
-    super("The workspace API request failed.");
+    super("The API request failed.");
     this.status = status;
     this.retryAfter = retryAfter;
   }
@@ -49,14 +49,28 @@ export function createWorkspaceApi(origin: string) {
     return "/organizations/" + encodeURIComponent(organizationId) + "/workspaces";
   }
 
+  function post(body?: object, key?: string): RequestInit {
+    return {
+      method: "POST",
+      ...(body && { body: JSON.stringify(body) }),
+      ...(key && { headers: { "Idempotency-Key": key } }),
+    };
+  }
+
   return {
-    session: (signal: AbortSignal | null = null) => request("/auth/session", { signal }),
-    login: (email: string, password: string) => request("/auth/login", {
-      method: "POST", body: JSON.stringify({ email, password }),
-    }),
+    session: (signal: AbortSignal | null = null) => read<{ actorId: string }>("/auth/session", { signal }),
+    login: (email: string, password: string) => request("/auth/login", post({ email, password })),
+    register: (email: string, password: string) => request("/auth/register", post({ email, password })),
+    requestVerification: () => request("/auth/verification/request", post()),
+    verifyEmail: (token: string) => request("/auth/verify-email", post({ token })),
+    forgotPassword: (email: string) => request("/auth/forgot-password", post({ email })),
+    resetPassword: (token: string, password: string) => request("/auth/reset-password", post({ token, password })),
     logout: () => request("/auth/logout", { method: "POST" }),
     organizations: (signal?: AbortSignal) => list<Organization>("/organizations", signal),
+    createOrganization: (name: string, key: string) => read<Organization>("/organizations", post({ name }, key)),
     workspaces: (organizationId: string, signal?: AbortSignal) => list<Workspace>(workspacePath(organizationId), signal),
+    createWorkspace: (organizationId: string, name: string, key: string) =>
+      read<Workspace>(workspacePath(organizationId), post({ name }, key)),
     context: (signal: AbortSignal | null = null) => read<{ workspace: Workspace | null }>("/workspace-context", { signal }),
     select: (organizationId: string, workspaceId: string) => read<Workspace>(
       workspacePath(organizationId) + "/" + encodeURIComponent(workspaceId) + "/switch", { method: "POST" },

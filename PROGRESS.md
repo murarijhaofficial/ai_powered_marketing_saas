@@ -293,3 +293,21 @@ Changed `apps/web/.env.example`, the web layout, page, stylesheet, workspace com
 | Browser | Headless Chrome with production Next.js, the existing Express API, and a disposable control database and shard passed the keyboard skip link, generic sign-in error, sign-in, empty account, cross-organization workspace switching, network-failure retry, persistent selection after reload, 360px layout, sign-out, and API confirmation of session revocation. Checked the HttpOnly Secure cookie and empty browser storage. |
 
 No local F04.1 verification blockers remain. All database verification used disposable local PostgreSQL. F04.2 is the next action. Start with registration, email verification and password recovery using the local email adapter, then add permission-aware creation from the signed-in empty state and test same-key provisioning retries.
+
+## 2026-12-05 · F04.2 account and organization onboarding
+
+Started from clean local `f04/workspace-shell` at the verified F04.1 commit `5ea4c02bb3d2ed618aadcfb61a0babf3540613ad`. Added web account routes, shared form controls and validation, the workspace setup flow, and an actor-scoped provisioning record in `apps/web/app/`. Updated the workspace API client, shell, styles, route security proxy and production smoke test. Recorded the account link and retry contracts in [Security](docs/SECURITY.md#email-verification-and-account-recovery) and [D-010](DECISIONS.md#d-010--recover-onboarding-in-the-browser-and-keep-identity-on-the-api).
+
+| Check | Actual result |
+| --- | --- |
+| Lint, types and build | `pnpm lint`, `pnpm typecheck`, and `pnpm build` passed with Node.js 24.23.0 and pnpm 11.7.0. |
+| Unit and HTTP integration | `pnpm test` passed 21 unit tests and 13 HTTP integration tests with zero skips. |
+| PostgreSQL | `pnpm test:postgres` passed 17 entries with zero skips on disposable loopback PostgreSQL 17.12, including a physical streaming standby. It covered authorization, RLS, provisioning recovery, single-use account proofs, and session revocation. |
+| Production web smoke | `pnpm test:smoke` passed the shell and four account routes, including account no-store, no-referrer and CSP headers. |
+| Chrome account flows | Production Next.js and the real local Express API passed registration, inline validation, keyboard navigation, password visibility, generic sign-in and recovery feedback, verification and resend, invalid/expired/reused proofs, password reset, revoked sessions, and sign-in with the new password. Used the existing in-process test email adapter. The first DevTools attach timed out. Retrying the harness let Chrome expose and verify a fix for same-tab fragment navigation. |
+| Chrome workspace flows | Passed welcome, organization and first-workspace creation, duplicate submit prevention, same-key retry after reload, and automatic selection restored after reload. The harness substituted error responses after real create and switch commits. The API still showed one organization and one workspace. An unrelated actor received denial, and an organization member saw the restricted empty state with no create action. |
+| Chrome layout and session | No horizontal overflow at 360, 768, and 1440 CSS pixels across the tested account pages. Verified a revoked-session sign-in prompt, the HttpOnly Secure cookie, fragment removal, and empty browser storage after successful provisioning. |
+
+F04.2 is complete locally. The hosted [fixture and reader verification](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification), [Neon recovery readiness](BLOCKERS.md#b-003--hosted-neon-recovery-readiness), and hosted email delivery remain independent release work. Verification used loopback services and synthetic test data. Both PostgreSQL servers shut down cleanly.
+
+Next action is maintainer review of the local F04.2 commit. Define the scope of F04.3 after that review.

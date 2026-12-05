@@ -140,8 +140,8 @@ h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); }
 }
 
 .public-shell .state-panel { max-width: 39rem; margin-inline: auto; }
-.state-panel p, .signin-form p, .notice p { margin: 0; }
-.state-panel p, .signin-form p { color: var(--muted); }
+.state-panel p, .notice p { margin: 0; }
+.state-panel p { color: var(--muted); }
 
 .workspace-icon {
   display: grid;
@@ -199,50 +199,6 @@ input, select {
   text-overflow: ellipsis;
 }
 
-.signin {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, .9fr);
-  max-width: 61rem;
-  margin: clamp(0rem, 3vh, 2rem) auto;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 1.2rem;
-  background: var(--surface);
-  box-shadow: 0 1.25rem 4rem #1431260b;
-}
-
-.signin-form { display: grid; align-content: center; gap: 1.25rem; padding: clamp(1.3rem, 5vw, 3.6rem); }
-.signin-form h1 { margin-bottom: .75rem; }
-.signin-form input { font-size: 1rem; }
-.signin-form .button { margin-top: .15rem; }
-
-.signin-panel {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  justify-content: end;
-  min-height: 28rem;
-  padding: clamp(1.25rem, 4vw, 2.75rem);
-  overflow: hidden;
-  background: radial-gradient(ellipse at 82% 12%, #326b50, transparent 70%), #142e24;
-  color: #eef9ee;
-}
-
-.signin-panel span { font-size: clamp(1.5rem, 3.4vw, 2.25rem); font-weight: 700; letter-spacing: -.045em; }
-.signin-panel p { max-width: 33ch; margin: .7rem 0 0; color: #daeddd; }
-
-.panel-grid {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background:
-    repeating-radial-gradient(ellipse at 85% 10%, transparent 0 1.1rem, #bbedc733 1.15rem 1.2rem, transparent 1.25rem 2rem),
-    linear-gradient(135deg, #9ed8a714, transparent 50%);
-  mask-image: linear-gradient(#000, transparent 76%);
-  pointer-events: none;
-}
-
 .notice {
   display: grid;
   justify-items: start;
@@ -255,7 +211,6 @@ input, select {
   color: var(--danger);
 }
 
-.signin-form .notice { color: var(--danger); }
 .live-status { margin: .55rem 0 0; color: var(--muted); }
 .live-status:empty { margin: 0; }
 
@@ -264,10 +219,57 @@ input, select {
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: .9rem 1rem; }
   .switcher { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: .85rem; }
   .switcher .button { grid-column: 1 / -1; justify-self: start; }
-  .signin { grid-template-columns: minmax(0, 1fr); }
-  .signin-panel { min-height: 10rem; }
 }
 
 @media (max-width: 23rem) {
   .switcher { grid-template-columns: minmax(0, 1fr); }
+}
+
+
+.account-card {
+  display: grid;
+  gap: 1.35rem;
+  width: min(100%, 34rem);
+  margin: clamp(.4rem, 4vh, 2.25rem) auto;
+  padding: clamp(1.25rem, 5vw, 3rem);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: 0 1rem 3rem #1427210c;
+}
+
+.account-card h1 { font-size: clamp(2rem, 5vw, 2.85rem); }
+.account-card header p { margin: .65rem 0 0; color: var(--muted); }
+.account-card .notice, .flow-form .notice { margin: 0; }
+.account-links, .account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1rem; }
+.account-actions { justify-content: end; }
+.account-card .action-link { text-align: center; text-decoration: none; }
+.flow-form, .flow-fields, .form-field { display: grid; gap: 1rem; min-width: 0; }
+.flow-fields { margin: 0; padding: 0; border: 0; }
+.form-field { gap: .45rem; }
+.setup-panel .flow-form { width: min(100%, 26rem); }
+.setup-panel .flow-form > button { justify-self: start; }
+.password-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; }
+.password-toggle {
+  min-height: 2.75rem;
+  padding: .4rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.field-hint, .field-error { margin: 0; font-size: .875rem; color: var(--muted); }
+.form-field .field-error { color: var(--danger); }
+input[aria-invalid="true"] { border-color: var(--danger); }
+input[readonly] { background: var(--canvas); }
+.success-notice { margin: 0; padding: .75rem .9rem; border-radius: .55rem; background: var(--accent-soft); color: var(--ink); }
+
+@media (max-width: 27rem) {
+  .masthead { align-items: flex-start; }
+  .account-actions { gap: .45rem; }
+  .account-actions .quiet-link { text-align: right; }
 }

@@ -72,3 +72,11 @@ The approved F03 backlog covers password authentication, sessions, authorization
 - **Task** F04.1
 
 The browser uses the configured same-site API origin and its HttpOnly session cookie. The organization selector filters the authorized workspace list. The workspace switch action updates the active workspace only after Express authorizes the switch and persists it on the session. A reload reads the API context again. [Architecture](docs/ARCHITECTURE.md#deployment)
+
+## D-010 · Recover onboarding in the browser and keep identity on the API
+
+- **Date** 2026-12-05
+- **Status** Accepted
+- **Task** F04.2
+
+Keep email proofs in link fragments and remove them after capture. Keep unfinished provisioning keys and normalized names scoped to the actor and organization in browser storage until the client confirms completion. Resume through the existing idempotent create endpoints and persist workspace selection through the authenticated switch. [Account and workspace security](docs/SECURITY.md#email-verification-and-account-recovery)

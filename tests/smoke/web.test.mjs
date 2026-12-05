@@ -49,6 +49,14 @@ test("production Next.js serves the shell, a fresh CSP nonce, and web liveness",
   }
 
   assert.notEqual(await readPage(), await readPage());
+  for (const mode of ["register", "forgot-password", "reset-password", "verify-email"]) {
+    const response = await fetch(base + "/account/" + mode, { signal: AbortSignal.timeout(5_000) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.match(await response.text(), /id="main-content"/);
+  }
   const health = await fetch(base + "/health/live", { signal: AbortSignal.timeout(5_000) });
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("cache-control"), "no-store");

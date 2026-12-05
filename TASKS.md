@@ -9,7 +9,7 @@
   - [x] F03.6 Final identity security review, authentication hardening and database readiness. Local verification passed. [MFA remains a public-launch gate](DECISIONS.md#d-008--require-mfa-before-public-identity-launch). The [F03 Neon upgrade](docs/NEON-F03-MIGRATION.md) awaits separate authorization. See [F03.6 progress](PROGRESS.md#2026-12-04--f036-final-identity-security-review).
 - [ ] F04 App shell, responsive navigation, workspace switcher, accessible forms and error states; no fake metrics.
   - [x] F04.1 Workspace shell, sign-in and sign-out, organization and workspace switching, and session-backed selection. Verified in headless Chrome with the existing API and disposable local PostgreSQL. See [F04.1 progress](PROGRESS.md#2026-12-05--f041-workspace-shell).
-  - [ ] F04.2 Account and organization onboarding. Add registration, email verification and password recovery, then connect the signed-in empty state to permission-aware organization and first-workspace creation.
+  - [x] F04.2 Account and organization onboarding. Registration, verification and resend, password recovery, permission-aware first-time setup, and session-backed workspace selection passed local browser verification. See [F04.2 progress](PROGRESS.md#2026-12-05--f042-account-and-organization-onboarding).
 - [ ] F05 Durable jobs/outbox, webhook ingress, dedupe, retries, dead-letter and worker recovery tests.
 - [ ] F06 Provider registry, credential encryption, OAuth transactions, capabilities, Meta adapter; verify official docs and approvals before enabling.
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
@@ -17,4 +17,4 @@
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.
 - [ ] F10 Google and LinkedIn adapters, ads reporting then approved campaign mutations; verify exact API access.
 - [ ] F11 Analytics, trend sources, internal MCP, quotas, billing and operational controls.
-- [ ] F12 Staging deployment, load tests, security review, backup restore, provider approvals, production readiness review.
+- [ ] F12 Staging deployment, load tests, security review, backup restore, provider approvals, production readiness review. Hosted Neon recovery verification remains open under [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness).

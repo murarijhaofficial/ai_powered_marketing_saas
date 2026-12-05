@@ -32,3 +32,16 @@ GRANT CREATE ON DATABASE marketing_shard_01 TO shard_migrator;
 | Security considerations | Use only the confirmed Neon development branch and synthetic data. Keep secrets out of Git and logs, preserve restricted grants and FORCE RLS, and clean up fixtures through the approved procedure. |
 | Verification steps | Follow the fixture and reader checks in the [F03 development runbook](docs/NEON-F03-MIGRATION.md#verify-and-resume). Keep hosted replica and independent hosted primary verification open until those resources are available and exercised. |
 | Status | Open. |
+
+## B-003 · Hosted Neon recovery readiness
+
+| Field | Detail |
+| --- | --- |
+| Blocker ID | B-003 |
+| Current task | Hosted F03 upgrade readiness and F12 restore verification |
+| Exact error or observed result | The repository has no recorded hosted restore drill, approved recovery point, or measured recovery time. F04.2 used disposable loopback PostgreSQL. |
+| Root cause | Hosted recovery access, restore history, and the isolated recovery exercise still require maintainer verification and authorization. |
+| Required external action | Confirm recovery access, restore history, retention, and recovery objectives. Authorize and schedule the isolated recovery exercise separately. |
+| Security considerations | Preserve role separation and FORCE RLS. Keep recovery credentials outside Git and logs. Use approved isolated resources and obtain separate authorization for spending or hosted changes. |
+| Verification steps | Verify the recovery point, ledgers, shard identities, isolation, and representative read and write paths. Record measured data loss and elapsed time in the [disaster recovery runbook](docs/DISASTER-RECOVERY.md). |
+| Status | Open. |

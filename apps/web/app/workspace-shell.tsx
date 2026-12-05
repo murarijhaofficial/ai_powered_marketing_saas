@@ -1,12 +1,18 @@
 "use client";
 
 import { AppShell } from "@marketing/ui";
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { AccountForm, accountError } from "./account/account-form";
+import { FormFeedback, useFormSubmission, useRetryWait } from "./form-controls";
+import { finishSelectedWorkspace, pendingOperation, provision, ProvisioningBusy } from "./provisioning";
+import type { Scope } from "./provisioning";
 import { createWorkspaceApi, RequestError } from "./workspace-api";
 import type { Organization, Workspace } from "./workspace-api";
+import { Setup } from "./workspace-setup";
 
 type Catalog = {
+  actorId: string;
   organizations: Organization[];
   organizationId: string;
   workspaces: Workspace[];
@@ -16,60 +22,16 @@ type View =
   | { kind: "loading" | "signed-out" | "unavailable" }
   | { kind: "signed-in"; catalog: Catalog };
 
-function feedback(error: unknown, action: "signin" | "switch" | "signout") {
-  if (error instanceof RequestError) {
-    if (error.status === 401 && action === "signin") return "Invalid email or password.";
-    if (error.status === 400 && action === "signin") return "Enter a valid email address and password.";
-    if (error.status === 429) {
-      const seconds = Number(error.retryAfter);
-      const minutes = Math.ceil(seconds / 60);
-      return Number.isFinite(minutes) && minutes > 1
-        ? `Too many attempts. Try again in ${minutes} minutes.`
-        : "Too many attempts. Wait a moment and try again.";
-    }
-    if (error.status === 403) return "You don’t have permission to complete this action.";
-    if (error.status === 404 && action === "switch") return "This workspace or organization is no longer available. Refresh your access.";
-  }
-  if (action === "switch") return "The selection could not be confirmed. Try again or refresh your access.";
-  if (action === "signout") return "Sign-out could not be confirmed. Try again.";
-  return "Sign-in is temporarily unavailable. Try again.";
-}
-
-function SignIn({ busy, error, onSubmit }: {
-  busy: boolean;
-  error: string;
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-}) {
-  return (
-    <section className="signin" aria-labelledby="signin-heading">
-      <form className="signin-form" onSubmit={onSubmit}>
-        <div>
-          <h1 id="signin-heading">Sign in</h1>
-          <p>Use your account to open your marketing workspace.</p>
-        </div>
-        {error && <p className="notice" role="alert">{error}</p>}
-        <label>Email address<input name="email" type="email" autoComplete="username" maxLength={254} required /></label>
-        <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-        <button className="button primary" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-      </form>
-      <div className="signin-panel">
-        <div className="panel-grid" aria-hidden="true" />
-        <span>Marketing workspace</span>
-        <p>Find and switch between the workspaces you have access to.</p>
-      </div>
-    </section>
-  );
-}
-
 export function WorkspaceShell({ name, apiOrigin }: { name: string; apiOrigin: string | undefined }) {
   const api = useMemo(() => apiOrigin ? createWorkspaceApi(apiOrigin) : undefined, [apiOrigin]);
   const [view, setView] = useState<View>({ kind: "loading" });
   const [refresh, setRefresh] = useState(0);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
   const focusMain = useRef(false);
+  const { busy, submit } = useFormSubmission();
+  const { waiting, defer } = useRetryWait();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -77,14 +39,16 @@ export function WorkspaceShell({ name, apiOrigin }: { name: string; apiOrigin: s
     async function restore() {
       try {
         if (!api) return setView({ kind: "unavailable" });
-        await api.session(signal);
+        const { actorId } = await api.session(signal);
         const [organizations, { workspace }] = await Promise.all([api.organizations(signal), api.context(signal)]);
-        const organizationId = workspace?.organizationId ?? organizations[0]?.id ?? "";
+        const recover = organizations.find(({ id }) => pendingOperation(actorId, "workspace", id));
+        const organizationId = workspace?.organizationId ?? recover?.id ?? organizations[0]?.id ?? "";
         const workspaces = organizationId ? await api.workspaces(organizationId, signal) : [];
         if (signal.aborted) return;
         const current = workspaces.find(({ id }) => id === workspace?.id) ?? null;
+        if (current) finishSelectedWorkspace(actorId, current.organizationId, current.id);
         setDraft(current?.id ?? "");
-        setView({ kind: "signed-in", catalog: { organizations, organizationId, workspaces, workspace: current } });
+        setView({ kind: "signed-in", catalog: { actorId, organizations, organizationId, workspaces, workspace: current } });
       } catch (cause) {
         if (signal.aborted) return;
         setView({ kind: cause instanceof RequestError && cause.status === 401 ? "signed-out" : "unavailable" });
@@ -109,77 +73,49 @@ export function WorkspaceShell({ name, apiOrigin }: { name: string; apiOrigin: s
     setRefresh((value) => value + 1);
   }
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!api || busy) return;
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const password = form.elements.namedItem("password") as HTMLInputElement;
-    password.value = "";
-    setBusy("Signing in…");
-    setError("");
-    try {
-      await api.login(String(fields.get("email")), String(fields.get("password")));
-      reload();
-    } catch (cause) {
-      setError(feedback(cause, "signin"));
-    } finally {
-      setBusy("");
-    }
+  function signedOut(message = "") {
+    focusMain.current = true;
+    setDraft("");
+    setStatus("");
+    setError(message);
+    setView({ kind: "signed-out" });
   }
 
-  async function signOut() {
-    if (!api || busy) return;
-    setBusy("Signing out…");
-    setError("");
-    setStatus("");
-    try {
-      await api.logout();
-      focusMain.current = true;
-      setDraft("");
-      setView({ kind: "signed-out" });
-    } catch (cause) {
-      setError(feedback(cause, "signout"));
-    } finally {
-      setBusy("");
+  function failed(cause: unknown, fallback: string) {
+    if (cause instanceof RequestError) {
+      if (cause.status === 401) return signedOut("Your session has ended. Sign in to continue.");
+      if (cause.status === 404 || cause.status === 403) return setError("This organization or workspace is unavailable to your account. Refresh access.");
+      if (cause.status === 409) return setError("This setup conflicts with an earlier request. Refresh access to check what was created.");
     }
+    defer(cause);
+    setError(cause instanceof ProvisioningBusy ? "Setup is in progress in another tab. Wait for it to finish, then refresh access."
+      : accountError(cause, fallback));
   }
 
-  async function changeSelection(organizationId: string, workspaceId?: string) {
-    if (!api || busy || view.kind !== "signed-in") return;
-    const { catalog } = view;
-    setBusy(workspaceId ? "Switching workspace…" : "Loading workspaces…");
-    setError("");
-    setStatus("");
-    try {
-      if (workspaceId) {
-        const workspace = await api.select(organizationId, workspaceId);
-        setView({ kind: "signed-in", catalog: { ...catalog, workspace } });
-        setStatus(`Switched to ${workspace.name}.`);
-      } else {
-        const workspaces = await api.workspaces(organizationId);
-        const selectedId = catalog.workspace?.id;
-        setDraft(selectedId && workspaces.some(({ id }) => id === selectedId) ? selectedId : "");
-        setView({ kind: "signed-in", catalog: { ...catalog, organizationId, workspaces } });
-      }
-    } catch (cause) {
-      if (cause instanceof RequestError && cause.status === 401) {
-        focusMain.current = true;
-        setDraft("");
-        setView({ kind: "signed-out" });
-        setError("Your session has ended. Sign in to continue.");
-      } else {
-        setError(feedback(cause, "switch"));
-      }
-    } finally {
-      setBusy("");
-    }
+  function update(catalog: Catalog, message = "") {
+    setDraft(catalog.workspaces.find(({ id }) => id === catalog.workspace?.id)?.id ?? "");
+    setView({ kind: "signed-in", catalog });
+    setStatus(message);
   }
 
   if (view.kind !== "signed-in") {
     return (
       <AppShell name={name} header={<a className="quiet-link" href="/health/live">Service status</a>}>
-        {view.kind === "signed-out" && <SignIn busy={Boolean(busy)} error={error} onSubmit={signIn} />}
+        {view.kind === "signed-out" && api && (
+          <section className="account-card" aria-labelledby="signin-heading">
+            <header><h1 id="signin-heading">Sign in</h1><p>Open your marketing workspace.</p></header>
+            <FormFeedback error={error} />
+            <AccountForm mode="signin" action={async (email, password) => {
+              setError("");
+              await api.login(email, password);
+              reload();
+            }} />
+            <div className="account-links">
+              <Link prefetch={false} className="quiet-link" href="/account/forgot-password">Forgot password?</Link>
+              <Link prefetch={false} className="quiet-link" href="/account/register">Create an account</Link>
+            </div>
+          </section>
+        )}
         {view.kind === "loading" && <p className="state-panel" role="status">Checking your session…</p>}
         {view.kind === "unavailable" && (
           <section className="state-panel" aria-labelledby="unavailable-title">
@@ -192,8 +128,89 @@ export function WorkspaceShell({ name, apiOrigin }: { name: string; apiOrigin: s
     );
   }
 
-  const { organizations, organizationId, workspaces, workspace } = view.catalog;
+  const { catalog } = view;
+  const { actorId, organizations, organizationId, workspaces, workspace } = catalog;
+  const organization = organizations.find(({ id }) => id === organizationId);
   const activeOrganization = organizations.find(({ id }) => id === workspace?.organizationId);
+  const pendingOrganization = pendingOperation(actorId, "organization");
+  const pendingWorkspace = pendingOperation(actorId, "workspace", organizationId);
+  const setupOrganization = pendingOrganization ? undefined : organization;
+  const canCreateWorkspace = organization?.role === "owner" || organization?.role === "admin";
+
+  function changeSelection(nextOrganizationId: string, workspaceId?: string) {
+    if (!api) return;
+    void submit(async () => {
+      setError("");
+      setStatus("");
+      try {
+        if (workspaceId) {
+          const chosen = await api.select(nextOrganizationId, workspaceId);
+          update({ ...catalog, workspace: chosen }, `Switched to ${chosen.name}.`);
+        } else {
+          const available = await api.workspaces(nextOrganizationId);
+          update({ ...catalog, organizationId: nextOrganizationId, workspaces: available });
+        }
+      } catch (cause) {
+        failed(cause, "The selection could not be confirmed. Try again or refresh your access.");
+      }
+    });
+  }
+
+  function create(scope: Scope, resourceName: string) {
+    if (!api || waiting || (scope === "workspace" && !canCreateWorkspace)) return;
+    void submit(async () => {
+      setError("");
+      setStatus("");
+      try {
+        if (scope === "organization") {
+          const loadOrganization = async (created: Organization) => ({
+            created,
+            available: await api.workspaces(created.id),
+          });
+          const { created, available } = await provision(actorId, scope, "", resourceName,
+            async () => {
+              const existing = (await api.organizations())[0];
+              return existing ? loadOrganization(existing) : undefined;
+            },
+            async ({ key, name: savedName }) => loadOrganization(await api.createOrganization(savedName, key)));
+          update({
+            ...catalog, organizations: [...organizations.filter(({ id }) => id !== created.id), created],
+            organizationId: created.id, workspaces: available,
+          }, `Continue setup for ${created.name}.`);
+        } else {
+          const result = await provision<{ available: Workspace[]; selected: Workspace | null }>(actorId, scope, organizationId, resourceName,
+            async () => {
+              const available = await api.workspaces(organizationId);
+              return available.length ? { available, selected: null } : undefined;
+            },
+            async ({ key, name: savedName }, rememberWorkspace) => {
+              const created = await api.createWorkspace(organizationId, savedName, key);
+              rememberWorkspace(created.id);
+              const selected = await api.select(organizationId, created.id);
+              return { available: [...workspaces.filter(({ id }) => id !== selected.id), selected], selected };
+            });
+          update({ ...catalog, workspaces: result.available, workspace: result.selected },
+            result.selected ? `Opened ${result.selected.name}.` : "Choose from the workspaces available to your account.");
+        }
+      } catch (cause) {
+        failed(cause, "Setup could not be confirmed. Retry to continue the same setup.");
+      }
+    });
+  }
+
+  function signOut() {
+    if (!api) return;
+    void submit(async () => {
+      setError("");
+      try {
+        await api.logout();
+        signedOut();
+      } catch (cause) {
+        failed(cause, "Sign-out could not be confirmed. Try again.");
+      }
+    });
+  }
+
   const navigation = (
     <>
       <nav aria-label="Workspace navigation">
@@ -202,21 +219,20 @@ export function WorkspaceShell({ name, apiOrigin }: { name: string; apiOrigin: s
       {organizations.length > 0 && (
         <form className="switcher" aria-label="Workspace switcher" onSubmit={(event) => {
           event.preventDefault();
-          if (draft && draft !== workspace?.id) void changeSelection(organizationId, draft);
+          if (draft && draft !== workspace?.id) changeSelection(organizationId, draft);
         }}>
           <label>Organization
-            <select value={organizationId} aria-disabled={Boolean(busy)} onChange={(event) => void changeSelection(event.target.value)}>
-              {organizations.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            <select value={organizationId} disabled={busy} onChange={(event) => changeSelection(event.target.value)}>
+              {organizations.map(({ id, name: label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
           <label>Workspace
-            <select value={draft} disabled={!workspaces.length} aria-disabled={Boolean(busy) || !workspaces.length}
-              onChange={(event) => { if (!busy) setDraft(event.target.value); }}>
+            <select value={draft} disabled={busy || !workspaces.length} onChange={(event) => setDraft(event.target.value)}>
               <option value="">{workspaces.length ? "Choose a workspace" : "No accessible workspaces"}</option>
-              {workspaces.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              {workspaces.map(({ id, name: label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
-          <button className="button secondary" type="submit" disabled={Boolean(busy) || !draft || draft === workspace?.id}>Switch workspace</button>
+          <button className="button secondary" type="submit" disabled={busy || !draft || draft === workspace?.id}>Switch workspace</button>
         </form>
       )}
     </>
@@ -224,22 +240,23 @@ export function WorkspaceShell({ name, apiOrigin }: { name: string; apiOrigin: s
 
   return (
     <AppShell name={name} navigation={navigation} header={
-      <button className="button secondary" type="button" disabled={Boolean(busy)} onClick={() => void signOut()}>Sign out</button>
+      <div className="account-actions">
+        <Link prefetch={false} className="quiet-link" href="/account/verify-email">Email verification</Link>
+        <button className="button secondary" type="button" disabled={busy} onClick={signOut}>Sign out</button>
+      </div>
     }>
       <div className="overview" id="overview" tabIndex={-1}>
-        <div className="context-line">{activeOrganization?.name ?? "Workspace"}</div>
-        <h1>Overview</h1>
+        <div className="context-line">{activeOrganization?.name ?? organization?.name ?? "Workspace"}</div>
+        <h1>{workspace ? "Overview" : "Workspace setup"}</h1>
         {error && <div className="notice"><p role="alert">{error}</p><button className="button secondary" type="button" onClick={reload}>Refresh access</button></div>}
-        <p className="live-status" role="status">{busy || status}</p>
-        <section className="state-panel" aria-labelledby="workspace-title">
+        <p className="live-status" role="status">{busy ? "Working…" : status}</p>
+        {workspace ? <section className="state-panel" aria-labelledby="workspace-title">
           <span className="workspace-icon" aria-hidden="true"><span /></span>
-          <h2 id="workspace-title">{workspace?.name ?? (organizations.length ? "No workspace selected" : "No organizations yet")}</h2>
-          <p>{workspace
-            ? "This workspace is active for your session."
-            : organizations.length
-              ? workspaces.length ? "Choose a workspace to get started." : "Choose another organization if you have access to one."
-              : "Your account has no organization memberships yet."}</p>
-        </section>
+          <h2 id="workspace-title">{workspace.name}</h2>
+          <p>This workspace is active for your session.</p>
+        </section> : <Setup key={setupOrganization?.id ?? "organization"} organizationName={setupOrganization?.name}
+          canCreate={!setupOrganization || canCreateWorkspace} hasWorkspaces={Boolean(setupOrganization && workspaces.length)}
+          pendingName={pendingOrganization?.name ?? pendingWorkspace?.name} busy={busy} waiting={waiting} onCreate={create} />}
       </div>
     </AppShell>
   );
