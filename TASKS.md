@@ -8,6 +8,8 @@
   - [x] F03.5 Email verification and account recovery. Verification, controlled resend, password reset and session revocation passed local verification with a test adapter. Hosted email requires provider configuration. See [F03.5 progress](PROGRESS.md#2026-12-04--f035-email-verification-and-account-recovery).
   - [x] F03.6 Final identity security review, authentication hardening and database readiness. Local verification passed. [MFA remains a public-launch gate](DECISIONS.md#d-008--require-mfa-before-public-identity-launch). The [F03 Neon upgrade](docs/NEON-F03-MIGRATION.md) awaits separate authorization. See [F03.6 progress](PROGRESS.md#2026-12-04--f036-final-identity-security-review).
 - [ ] F04 App shell, responsive navigation, workspace switcher, accessible forms and error states; no fake metrics.
+  - [x] F04.1 Workspace shell, sign-in and sign-out, organization and workspace switching, and session-backed selection. Verified in headless Chrome with the existing API and disposable local PostgreSQL. See [F04.1 progress](PROGRESS.md#2026-12-05--f041-workspace-shell).
+  - [ ] F04.2 Account and organization onboarding. Add registration, email verification and password recovery, then connect the signed-in empty state to permission-aware organization and first-workspace creation.
 - [ ] F05 Durable jobs/outbox, webhook ingress, dedupe, retries, dead-letter and worker recovery tests.
 - [ ] F06 Provider registry, credential encryption, OAuth transactions, capabilities, Meta adapter; verify official docs and approvals before enabling.
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.

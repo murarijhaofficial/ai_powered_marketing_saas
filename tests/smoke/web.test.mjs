@@ -6,11 +6,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 test("production Next.js serves the shell, a fresh CSP nonce, and web liveness", { timeout: 25_000 }, async (t) => {
+  const API_ORIGIN = "https://api.example.test";
   const cwd = new URL("../../apps/web/", import.meta.url);
   const cli = fileURLToPath(new URL("node_modules/next/dist/bin/next", cwd));
   const child = spawn(process.execPath, [cli, "start", "--hostname", "127.0.0.1", "--port", "0"], {
     cwd,
-    env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", API_ORIGIN },
     stdio: ["ignore", "pipe", "ignore"],
   });
   const closed = once(child, "close");
@@ -36,11 +37,13 @@ test("production Next.js serves the shell, a fresh CSP nonce, and web liveness",
     assert.match(response.headers.get("cache-control"), /no-store/);
     const policy = response.headers.get("content-security-policy");
     assert.match(policy, /frame-ancestors 'none'/);
+    assert.ok(policy.split("; ").includes(`connect-src 'self' ${API_ORIGIN}`));
     const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
     assert.ok(nonce);
     const html = await response.text();
     assert.ok(html.includes(`nonce="${nonce}"`), "The policy nonce must appear in rendered scripts.");
     assert.match(html, /id="main-content"/);
+    assert.match(html, /Checking your session/);
     assert.match(html, /href="\/health\/live"/);
     return nonce;
   }

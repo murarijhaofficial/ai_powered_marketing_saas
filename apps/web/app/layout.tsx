@@ -1,5 +1,4 @@
 import { readWebEnv } from "@marketing/config";
-import { AppShell } from "@marketing/ui";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
@@ -15,7 +14,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <AppShell name={APP_NAME}>{children}</AppShell>
+        {children}
       </body>
     </html>
   );

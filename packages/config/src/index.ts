@@ -72,7 +72,25 @@ const workerEnv = z.object({
 const webEnv = z.object({
   NODE_ENV: nodeEnv,
   APP_NAME: z.string().trim().min(1).max(60).default("Marketing SaaS"),
+  API_ORIGIN: z.string().optional(),
+}).superRefine((env, context) => {
+  if (env.API_ORIGIN !== undefined && !isBrowserOrigin(env.API_ORIGIN, true)) {
+    context.addIssue({ code: "custom", path: ["API_ORIGIN"], message: "Invalid browser API origin" });
+  }
 });
+
+function isBrowserOrigin(value: string, allowLoopbackHttp: boolean) {
+  try {
+    const url = new URL(value);
+    const loopback = allowLoopbackHttp && url.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    const hostname = url.hostname.replace(/^\[|\]$/g, "");
+    return url.origin === value && (isDnsHostname(hostname) || isIP(hostname) !== 0) &&
+      (url.protocol === "https:" || loopback);
+  } catch {
+    return false;
+  }
+}
 
 function parseEnv<Schema extends z.ZodType>(schema: Schema, raw: NodeJS.ProcessEnv): z.output<Schema> {
   const result = schema.safeParse(raw);
@@ -150,12 +168,7 @@ const authEnv = z.object({
   AUTH_TRUSTED_PROXIES: z.string().transform((value) => value.split(",").map((ip) => ip.trim()))
     .pipe(z.array(z.string().refine((ip) => isIP(ip) !== 0))).optional(),
 }).superRefine((env, context) => {
-  try {
-    const url = new URL(env.AUTH_ORIGIN);
-    const local = env.NODE_ENV !== "production" && url.protocol === "http:" &&
-      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if (url.origin !== env.AUTH_ORIGIN || (url.protocol !== "https:" && !local)) throw new Error();
-  } catch {
+  if (!isBrowserOrigin(env.AUTH_ORIGIN, env.NODE_ENV !== "production")) {
     context.addIssue({ code: "custom", path: ["AUTH_ORIGIN"], message: "Invalid browser origin" });
   }
 });

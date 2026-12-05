@@ -49,3 +49,13 @@ test("validates production TLS configuration and redacts malformed values", () =
     DATABASE_URL: uri + "?sslmode=require&channel_binding=require",
   }).DATABASE_URL, { connectionString: uri, tls: true, enableChannelBinding: true });
 });
+
+test("accepts only browser API origins suitable for the shell's connection policy", () => {
+  for (const API_ORIGIN of ["https://api.example.test", "http://127.0.0.1:4000"]) {
+    assert.equal(readWebEnv({ API_ORIGIN }).API_ORIGIN, API_ORIGIN);
+  }
+  for (const API_ORIGIN of ["http://api.example.test", "https://api.example.test/", "https://user@api.example.test",
+    "https://api.example.test;script-src", "null", "https://api.example.test#fragment"]) {
+    assert.throws(() => readWebEnv({ API_ORIGIN }), { message: "Invalid environment variables: API_ORIGIN" });
+  }
+});

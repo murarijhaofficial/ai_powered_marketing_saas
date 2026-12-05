@@ -64,3 +64,11 @@ Verification uses the current session and an email token tied to the same actor 
 - **Task** F03.6
 
 The approved F03 backlog covers password authentication, sessions, authorization, email verification and recovery. The security baseline requires MFA at public launch. Keep MFA implementation at that gate and keep current identity use restricted to development. Public identity enablement requires a maintained implementation, recent authentication for factor management, a protected pending challenge, replay-resistant verification, single-use recovery and tested session revocation. [Security baseline](docs/SECURITY.md#mfa-and-public-launch)
+
+## D-009 · Keep active workspace selection on the API session
+
+- **Date** 2026-12-05
+- **Status** Accepted
+- **Task** F04.1
+
+The browser uses the configured same-site API origin and its HttpOnly session cookie. The organization selector filters the authorized workspace list. The workspace switch action updates the active workspace only after Express authorizes the switch and persists it on the session. A reload reads the API context again. [Architecture](docs/ARCHITECTURE.md#deployment)

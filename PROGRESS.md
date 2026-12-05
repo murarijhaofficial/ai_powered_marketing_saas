@@ -277,3 +277,19 @@ Reviewed clean local `main` at `98d8e9770901e8d8f0c276ebc055327cfb620f05`. Updat
 The Windows PostgreSQL initialization reported a restricted-token error during its re-execution attempt. The bundled PostgreSQL executable started the disposable cluster successfully, and a physical copy of the stopped primary streamed WAL as a standby. Both servers shut down cleanly after verification. All database writes in this review were confined to these local fixtures.
 
 Next action is maintainer review of this local checkpoint and separate authorization for the [Neon development upgrade and verification](docs/NEON-F03-MIGRATION.md). [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) remains open. F03 remains open for hosted email and broader audit logging. F04 is pending.
+
+## 2026-12-05 · F04.1 workspace shell
+
+Started on clean local `f04/workspace-shell` at F03.6 commit `7385c15`. After `git fetch origin`, the remote advertised `main` only. Commit `69851a4` and the original patch were unavailable, so the shell was implemented from F03.6.
+
+Changed `apps/web/.env.example`, the web layout, page, stylesheet, workspace components, browser API client and CSP proxy. Updated the shared shell in `packages/ui/src/index.tsx` and origin validation in `packages/config/src/index.ts`. The UI uses existing endpoints to sign in, sign out, list authorized organizations and workspaces, and restore the active selection. The API authorizes the switch and saves the selection on the session. Updated architecture, decisions, task status, and the unit and smoke checks. [D-009](DECISIONS.md#d-009--keep-active-workspace-selection-on-the-api-session)
+
+| Check | Actual result |
+| --- | --- |
+| Lint, typecheck and build | `pnpm lint`, `pnpm typecheck` and `pnpm build` passed with Node.js 24.23.0 and pnpm 11.7.0. The production web build was rerun after normalizing the stylesheet encoding. |
+| Unit and HTTP integration | `pnpm test` passed 21 unit tests and 13 HTTP integration tests with zero skips. |
+| Production web smoke | `pnpm test:smoke` passed. Verified shell markup, a fresh CSP nonce, the configured API origin, no-store, and web liveness. |
+| PostgreSQL | `pnpm test:postgres` passed 17 entries with zero skips on disposable PostgreSQL 17.12 over loopback, including routing to a physical streaming standby, tenant authorization, and provisioning recovery. |
+| Browser | Headless Chrome with production Next.js, the existing Express API, and a disposable control database and shard passed the keyboard skip link, generic sign-in error, sign-in, empty account, cross-organization workspace switching, network-failure retry, persistent selection after reload, 360px layout, sign-out, and API confirmation of session revocation. Checked the HttpOnly Secure cookie and empty browser storage. |
+
+No local F04.1 verification blockers remain. All database verification used disposable local PostgreSQL. F04.2 is the next action. Start with registration, email verification and password recovery using the local email adapter, then add permission-aware creation from the signed-in empty state and test same-key provisioning retries.
