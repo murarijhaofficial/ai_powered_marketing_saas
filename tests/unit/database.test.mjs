@@ -92,7 +92,7 @@ test("migration plans validate a contiguous ordered history", async (t) => {
   const control = await loadMigrationPlan("control");
   assert.deepEqual(control.map(({ version }) => version), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.match(control[0].checksum, /^[\da-f]{64}$/);
-  assert.deepEqual((await loadMigrationPlan("tenant")).map(({ version }) => version), [1, 2, 3, 4]);
+  assert.deepEqual((await loadMigrationPlan("tenant")).map(({ version }) => version), [1, 2, 3, 4, 5]);
   const invalid = await mkdtemp(join(tmpdir(), "f02-plan-"));
   t.after(() => rm(invalid, { recursive: true }));
   await writeFile(join(invalid, "0002_gap.sql"), "SELECT 1");

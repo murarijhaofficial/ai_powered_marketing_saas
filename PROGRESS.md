@@ -352,3 +352,26 @@ Completed the workspace-scoped queue in `packages/db` and the validated job regi
 The final test runs had zero failures and zero skips. The first PostgreSQL run had seven failing entries, including dependent checks and their parent. The enqueue race fixture had shared a deliberately single-connection router and the schema mismatch fixture had collided with the new tenant version. The corrected fixtures passed on rerun. The toolchain ran in a temporary verification checkout. See resolved [B-004](BLOCKERS.md#b-004--f051-pnpm-registry-access-in-the-local-sandbox) and [B-005](BLOCKERS.md#b-005--f051-windows-postgresql-launcher). Hosted PostgreSQL, migrations and deployment were outside this local checkpoint.
 
 Next action is maintainer review of the local F05.1 commit on `f04/workspace-shell`. Keep further F05 work pending separate direction.
+
+## 2026-12-05 · F05.2 transactional outbox and reliable event dispatch
+
+Started from clean `f04/workspace-shell` at `7863989a3a028dd5f1ddb3eede11e4424de72087`. The locally recorded origin tip already matched that commit. The approved scope covers the tenant outbox and dispatch to F05.1 jobs. The control database remains the routing and authorization authority.
+
+Added tenant migration `0005_transactional_outbox.sql` with workspace-bound event receipts, bounded payloads, due and retention indexes, restricted publisher and dispatcher routines, and schema-owner replay with an audit entry. Added the event registry in `packages/contracts/src/events.ts`, the producer in `packages/db/src/workspace-outbox.ts`, and the worker dispatcher in `apps/worker/src/dispatcher.ts`. Updated the workspace router, worker store and runner, schema gate, unit and integration tests, PostgreSQL test harness, and architecture, security, migrations, worker and outbox operations docs. Existing dependencies and the lockfile are unchanged. [D-013](DECISIONS.md#d-013--resolve-tenant-outbox-events-and-enqueue-jobs-in-one-transaction)
+
+The internal settings removal command writes an empty version 1 event in the settings transaction. The dispatcher checks current actor access and route, locks the due event at its expected revision, and writes its F05.1 probe job and event acknowledgement in one tenant transaction. A retained event ID is the job key within the queue's tenant scope. All successfully dispatched events remain ineligible for replay during retention. Pending events survive interruptions, and transient failures retry up to eight recorded attempts. Delivery is at least once. The probe has no aggregate ordering dependency, so scheduling and retries can change its completion order.
+
+| Check | Actual result |
+| --- | --- |
+| Lint, typecheck and build | `pnpm lint`, `pnpm typecheck` and `pnpm build` passed on Node.js 24.23.0 and pnpm 11.7.0. |
+| Unit and integration | `pnpm test` passed 24 unit and 14 integration tests. |
+| PostgreSQL | `pnpm test:postgres` passed 20 entries on loopback PostgreSQL 17.12 with two tenant shard databases and a physical streaming standby. Verified settings and event rollback, concurrent producer and dispatcher behavior, deduplication, route and revision fences, actor revocation, retry and dead letters, replay audit, retention and negative database grants. F05.1 and RLS regressions passed. |
+| Process verification | Included in the PostgreSQL run. The fault process stopped before enqueue, after enqueue before commit, and after commit. A replacement worker recovered pending events. Two concurrent compiled worker processes dispatched and executed jobs on both shards. Existing F05.1 worker health, heartbeat, graceful shutdown and crash tests passed. |
+| Migration integrity | All 12 F05.1 migration checksums match the starting commit using the migrator's CRLF handling. Fresh initialization, incremental tenant version 4 to 5 migration and repeat application passed. |
+| Production smoke | `pnpm test:smoke` passed one test. |
+
+Final runs had zero failures and zero skips. The first PostgreSQL run reported one F05.2 test failure and its parent because the Windows IPC message callback included a second argument. The corrected assertion passed on rerun. Verification used the temporary checkout and previously verified local toolchain. Both PostgreSQL processes shut down cleanly. [Infrastructure blockers](BLOCKERS.md)
+
+The control authorization decision and tenant write use separate transactions. Local route locks fence the enqueue, and the job worker rechecks actor access before execution. Control-plane event producers, provider side effects and cross-shard dispatch remain outside F05.2. Hosted fixture, recovery, delivery and production readiness remain open.
+
+Next action is maintainer review of the local F05.2 commit on `f04/workspace-shell`. The next recommended milestone is F05.3 webhook ingestion, pending separate direction.

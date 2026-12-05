@@ -16,3 +16,5 @@ export const healthHeaders = { "Cache-Control": "no-store" } as const;
 
 export { parseJob, probeJobType } from "./jobs.ts";
 export type { JobPayloads, JobType, RegisteredJob } from "./jobs.ts";
+export { parseEvent, workspaceSettingsRemoved } from "./events.ts";
+export type { EventType, RegisteredEvent } from "./events.ts";

@@ -2,6 +2,8 @@
 
 Keep one entry per blocker. Use a stable ID and a status of Open or Resolved. Record the sanitized error exactly as observed. If a preflight stopped before an operation ran, record the observed preflight result. Keep resolved entries with their verification evidence.
 
+F05.2 uses the verified local toolchain and disposable PostgreSQL procedure from B-004 and B-005. Hosted fixture, reader and recovery verification under B-002 and B-003, hosted email delivery, and production release readiness remain open outside F05.2.
+
 ## B-001 · Neon development migrators lack CREATE
 
 | Field | Detail |

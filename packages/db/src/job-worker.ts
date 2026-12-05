@@ -11,12 +11,14 @@ import { requireRestrictedRole, schemaVersion } from "./schema-version.ts";
 import type { MigrationStream } from "./schema-version.ts";
 
 export type JobShard = { id: string; reference: string };
-export type ClaimedJob = {
-  id: string;
+type JobScope = {
   organizationId: string;
   workspaceId: string;
   actorId: string;
   routingVersion: number;
+};
+export type ClaimedJob = JobScope & {
+  id: string;
   type: string;
   version: number;
   payload: unknown;
@@ -26,6 +28,15 @@ export type ClaimedJob = {
   attempt: number;
   routeEnabled: boolean;
 };
+export type PendingEvent = JobScope & {
+  id: string;
+  revision: number;
+  type: string;
+  version: number;
+  payload: unknown;
+};
+export type EventDecision = "dispatch" | "invalid" | "denied" | "unavailable" | "retry";
+type EventResolution = { status: "pending" | "dispatched" | "failed" | "dead_lettered"; attempt: number; latency_ms: number };
 
 export type JobFailure = "invalid_job" | "permission_revoked" | "route_unavailable" | "handler_failed" | "handler_error" | "timeout";
 export type JobResult = { outcome: "success" } | { outcome: "permanent" | "retry"; reason: JobFailure };
@@ -92,9 +103,23 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
       allowed = new Map(assigned.map(({ id, reference }) => [id, reference]));
       return assigned;
     },
-    authorize: (shard: JobShard, job: ClaimedJob) =>
-      control((db) => value<Authorization>(db, sql`select job_directory.authorize(${job.actorId}::uuid, ${job.organizationId}::uuid,
-        ${job.workspaceId}::uuid, ${shard.id}::uuid, ${job.routingVersion}::integer, ${shard.reference}) as value`)),
+    authorize: (shard: JobShard, scope: JobScope) =>
+      control((db) => value<Authorization>(db, sql`select job_directory.authorize(${scope.actorId}::uuid, ${scope.organizationId}::uuid,
+        ${scope.workspaceId}::uuid, ${shard.id}::uuid, ${scope.routingVersion}::integer, ${shard.reference}) as value`)),
+    outbox: {
+      due: (shard: JobShard, batch: number) => onShard(shard, async (db) =>
+        (await db.execute<PendingEvent>(sql`select * from tenant_outbox.due(${batch}::integer)`)).rows),
+      resolve: (shard: JobShard, event: PendingEvent, decision: EventDecision, base: number, cap: number) =>
+        onShard(shard, async (db) => (await db.execute<EventResolution>(sql`
+          select * from tenant_outbox.resolve(${event.id}::uuid, ${event.revision}::integer, ${shard.id}::uuid,
+            ${decision}, ${base}::integer, ${cap}::integer)`)).rows[0]),
+      metrics: (shard: JobShard) => onShard(shard, async (db) =>
+        (await db.execute<{
+          pending: string; oldest_pending_ms: number; dispatchable: string; dead_lettered: string; duplicates: string;
+        }>(sql`select * from tenant_outbox.metrics()`)).rows[0]!),
+      prune: (shard: JobShard) => onShard(shard, async (db) => (await db.execute<{ events: number; audit: number }>(
+        sql`select * from tenant_outbox.prune()`)).rows[0]!),
+    },
     async check(shard: JobShard) {
       return onShard(shard, (db) => value<boolean>(db, sql`
         select has_function_privilege(current_user, 'tenant_jobs.claim(text,integer,integer)', 'EXECUTE') as value`));

@@ -9,3 +9,4 @@ export type { AuthStore } from "./auth.ts";
 export type { TenantManagement } from "./tenant-management.ts";
 export { createJobWorkerStore } from "./job-worker.ts";
 export type { ClaimedJob, JobResult, JobShard, JobWorkerStore, SettledJobStatus } from "./job-worker.ts";
+export type { EventDecision, PendingEvent } from "./job-worker.ts";

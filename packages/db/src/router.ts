@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { readDatabaseEndpoint, readDatabaseTuning, readJobDefaults, readShardEndpoints } from "@marketing/config";
+import { workspaceSettingsRemoved } from "@marketing/contracts";
 import { sql } from "drizzle-orm";
 import { createAuthStore } from "./auth.ts";
 import { createPrimaryConnection, createReplicaConnection } from "./connection.ts";
@@ -19,11 +20,17 @@ import { createWorkspaceSettingsScope } from "./workspace-settings.ts";
 import type { WorkspaceSettings } from "./workspace-settings.ts";
 import { createWorkspaceJobs } from "./workspace-jobs.ts";
 import type { WorkspaceJobs } from "./workspace-jobs.ts";
+import { createWorkspaceOutbox } from "./workspace-outbox.ts";
+import type { EventMetadata, WorkspaceOutbox } from "./workspace-outbox.ts";
 
 export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
 export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
 const activeTenant = new AsyncLocalStorage<TenantContext>();
-type WorkspaceOperation<T> = (repositories: { settings: WorkspaceSettings; jobs: WorkspaceJobs }) => Promise<T>;
+type WorkspaceOperation<T> = (repositories: {
+  settings: WorkspaceSettings & { removeWithEvent: (metadata: EventMetadata) => ReturnType<WorkspaceOutbox["record"]> };
+  jobs: WorkspaceJobs;
+  outbox: WorkspaceOutbox;
+}) => Promise<T>;
 type WorkspaceTarget = Omit<WorkspaceScope, "actorId">;
 
 export function createTenantRouter(env: NodeJS.ProcessEnv) {
@@ -95,9 +102,18 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
         if (!workspace.rows.length) throw failure("permission");
         const repositories = createWorkspaceSettingsScope(db, scope.organizationId, scope.workspaceId, writable);
         const jobs = createWorkspaceJobs(db, authorizedScope(context), route, JOB_DEFAULT_MAX_ATTEMPTS, repositories.execute);
+        const outbox = createWorkspaceOutbox(db, authorizedScope(context), route, repositories.execute);
+        const settings = {
+          ...repositories.settings,
+          removeWithEvent: (metadata: EventMetadata) => repositories.execute(async () => {
+            const receipt = await outbox.record({ ...metadata, type: workspaceSettingsRemoved, version: 1, payload: {} });
+            if (receipt.inserted) await repositories.settings.remove();
+            return receipt;
+          }, true),
+        };
         entered = true;
         try {
-          const result = await activeTenant.run(context, () => run({ settings: repositories.settings, jobs }));
+          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox }));
           repositories.finish();
           return result;
         } catch (error) {

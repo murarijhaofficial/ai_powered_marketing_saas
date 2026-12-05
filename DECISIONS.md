@@ -96,3 +96,11 @@ Settings use the authenticated organization catalog and keep the current organiz
 - **Task** F05.1
 
 Use migration-owned PostgreSQL routines to enqueue jobs within the authorized workspace transaction and give independent workers narrow execution grants. This keeps the domain write and its job atomic without a cross-database transaction. A worker discovers primaries through the control directory and checks the configured endpoint, shard identity and routing epoch. Database-clock leases with fresh claim tokens fence queue updates and support at-least-once execution. Retained rows enforce workspace-scoped enqueue idempotency. Future handlers own downstream idempotency for their side effects. [Worker operations](docs/BACKGROUND-WORKER.md)
+
+## D-013 · Resolve tenant outbox events and enqueue jobs in one transaction
+
+- **Date** 2026-12-05
+- **Status** Accepted
+- **Task** F05.2
+
+Store workspace events on the same primary as their business records. Authorize each due snapshot on the control primary. On the shard, lock the current event revision and commit the job insertion and acknowledgement together. A lost commit response is recoverable through the event revision and deterministic job key. Keep direct queue enqueue for operations that already know their target job. The first event carries no business data and has no ordering dependency. Retain successful receipts for 30 days and allow only audited replay of dead letters. [Outbox operations](docs/TRANSACTIONAL-OUTBOX.md)

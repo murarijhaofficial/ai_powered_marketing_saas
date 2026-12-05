@@ -5,6 +5,7 @@ import type { readWorkerQueueEnv } from "@marketing/config";
 import { parseJob } from "@marketing/contracts";
 import { databaseError } from "@marketing/db";
 import type { ClaimedJob, JobResult, JobShard, JobWorkerStore } from "@marketing/db";
+import { dispatchOutbox } from "./dispatcher.ts";
 import { executeJob } from "./handlers.ts";
 
 type Options = ReturnType<typeof readWorkerQueueEnv>;
@@ -28,6 +29,7 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
   const lease = options.WORKER_LEASE_MS;
   let readyAt = -Infinity;
   let lastShard: string | undefined;
+  let nextOutboxShard = 0;
   let stopping: Promise<void> | undefined;
 
   function reportFailure(event: string, cause: unknown) {
@@ -119,8 +121,11 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
     if (!await store.check(shard)) throw new Error("Queue routines unavailable");
     const counts = await store.metrics(shard);
     const pruned = await store.prune(shard);
+    const outbox = await store.outbox.metrics(shard);
+    const outboxPruned = await store.outbox.prune(shard);
     lastMaintenance.set(shard.id, performance.now());
     log("queue_snapshot", { shardId: shard.id, ...counts, pruned });
+    log("outbox_snapshot", { shardId: shard.id, ...outbox, pruned: outboxPruned });
   }
 
   async function tick() {
@@ -168,6 +173,18 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
         reportFailure("queue_poll_error", cause);
       }
       empty++;
+    }
+    const outboxStart = nextOutboxShard;
+    nextOutboxShard = shards.length ? (outboxStart + 1) % shards.length : 0;
+    for (let offset = 0; offset < shards.length; offset++) {
+      if (poll.signal.aborted) return;
+      const shard = shards[(outboxStart + offset) % shards.length]!;
+      try {
+        await dispatchOutbox(store, shard, poll.signal, base, cap, log);
+      } catch (cause) {
+        healthy = false;
+        reportFailure("outbox_poll_error", cause);
+      }
     }
     readyAt = healthy ? performance.now() : -Infinity;
   }

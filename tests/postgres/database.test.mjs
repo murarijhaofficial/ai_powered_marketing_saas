@@ -17,6 +17,7 @@ import {
 import { checkDevelopmentDatabases, initializeDevelopmentShard } from "../../packages/db/dist/development-shard.js";
 import { loadMigrationPlan, migrate } from "../../packages/db/dist/migrations.js";
 import { listen } from "../http.mjs";
+import { verifyOutbox } from "./outbox.mjs";
 
 const requireDb = createRequire(new URL("../../packages/db/package.json", import.meta.url));
 const { Client, Pool } = requireDb("pg");
@@ -256,8 +257,25 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     await oldTenant.query("insert into tenant.shard_identity (shard_id) values ($1)", [shardIds[1]]);
     await oldTenant.query("insert into tenant.organization_routes values ($1, 1, true)", [org]);
     for (const [stream, settings, shardId] of [["control", upgradeEnv], ["tenant", tenantEnv(shardB), shardIds[1]]]) {
-      const before = await migrate(stream, "status", settings, shardId);
+      let before = await migrate(stream, "status", settings, shardId);
       assert.deepEqual(before.filter(({ status }) => status === "applied").map(({ version }) => version), [1, 2]);
+      if (stream === "tenant") {
+        // Reconstruct the exact F05.1 tenant ledger before the incremental F05.2 apply.
+        for (const { sql: migration, version, name, checksum } of (await loadMigrationPlan(stream)).slice(2, 4)) {
+          await oldTenant.query("begin");
+          try {
+            await oldTenant.query(migration);
+            await oldTenant.query("insert into tenant_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
+              [version, name, checksum]);
+            await oldTenant.query("commit");
+          } catch (cause) {
+            await oldTenant.query("rollback");
+            throw cause;
+          }
+        }
+        before = await migrate(stream, "status", settings, shardId);
+        assert.deepEqual(before.filter(({ status }) => status === "pending").map(({ version }) => version), [5]);
+      }
       const applied = await migrate(stream, "apply", settings, shardId);
       assert.deepEqual(applied, before.map((entry) => ({ ...entry, status: "applied" })));
       assert.deepEqual(await migrate(stream, "apply", settings, shardId), applied);
@@ -1447,5 +1465,25 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     const single = router({ DB_SHARD_ENDPOINT_REFS: ref, [ref]: url(controlDb, legacyTenant[1]) });
     assert.deepEqual(await single.transaction(context(singleOrg, singleWorkspace), AccessMode.CONSISTENT_READ, get), { single: true });
     assert.equal(await router({ DATABASE_URL: url(controlDb, roles[0]) }).check(), false);
+  });
+
+  await t.test("F05.2 dispatches the transactional outbox across shards and survives process termination", async (outboxTest) => {
+    const scopeA = { organizationId: orgs[1], workspaceId: spaces[1], actorId: randomUUID() };
+    const scopeB = { organizationId: orgs[2], workspaceId: spaces[3], actorId: randomUUID() };
+    const scopeRevoked = { ...scopeB, actorId: randomUUID() };
+    for (const { actorId, organizationId } of [scopeA, scopeB, scopeRevoked]) {
+      await control.query("insert into control.actors (id) values ($1)", [actorId]);
+      await control.query("insert into control.organization_memberships values ($1, $2, 'admin')", [organizationId, actorId]);
+    }
+    const workerEnv = { NODE_ENV: "test", WORKER_DIRECTORY_URL: url(controlDb, controlWorkerRole),
+      DB_SHARD_ENDPOINT_REFS: primaryRef.join(","), DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "500",
+      DB_CONNECT_TIMEOUT_MS: "500", [primaryRef[0]]: url(shardA, shardWorkerRole), [primaryRef[1]]: url(shardB, shardWorkerRole) };
+    await verifyOutbox(outboxTest, {
+      workerEnv, ownerA, ownerB, scopeA, scopeB, scopeRevoked, shardIds, shardRefs: primaryRef, router,
+      workerB: await connect(url(shardB, shardWorkerRole)), producerB: await connect(url(shardB, roles[3])),
+      readerB: await connect(url(shardB, roles[4])),
+      setActorDisabled: (actor, disabled) => control.query(
+        "update control.actors set disabled_at = case when $2 then clock_timestamp() end where id = $1", [actor, disabled]),
+    });
   });
 });
