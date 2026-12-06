@@ -104,3 +104,13 @@ Use migration-owned PostgreSQL routines to enqueue jobs within the authorized wo
 - **Task** F05.2
 
 Store workspace events on the same primary as their business records. Authorize each due snapshot on the control primary. On the shard, lock the current event revision and commit the job insertion and acknowledgement together. A lost commit response is recoverable through the event revision and deterministic job key. Keep direct queue enqueue for operations that already know their target job. The first event carries no business data and has no ordering dependency. Retain successful receipts for 30 days and allow only audited replay of dead letters. [Outbox operations](docs/TRANSACTIONAL-OUTBOX.md)
+
+## D-014 · Route signed webhook events through durable provider bindings
+
+- **Date** 2026-12-06
+- **Status** Accepted
+- **Task** F05.3
+
+Resolve the signed provider account and resource on the control primary. Reserve that tuple for its original workspace and processing actor after revocation. Store the bounded receipt and matching outbox event in one tenant-primary transaction. Use the receipt ID as the downstream job key and check the binding through dispatch and execution.
+
+Tenant identifiers and destinations come from the directory. Identical retries acknowledge the committed receipt, and conflicting bytes under the same retained event ID receive a conflict. Separate control and tenant transactions leave a revocation race for already authorized work. The only provider in F05.3 is an explicitly enabled test adapter with a handler that has no external side effects. [Webhook operations](docs/WEBHOOKS.md)

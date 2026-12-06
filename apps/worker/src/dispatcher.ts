@@ -1,4 +1,4 @@
-import { parseEvent } from "@marketing/contracts";
+import { parseEvent, webhookReceived } from "@marketing/contracts";
 import { databaseError } from "@marketing/db";
 import type { EventDecision, JobShard, JobWorkerStore, PendingEvent } from "@marketing/db";
 
@@ -35,9 +35,10 @@ export async function dispatchOutbox(store: JobWorkerStore, shard: JobShard, sig
         log("outbox_dispatch_error", { shardId: shard.id, category });
         result = await store.outbox.resolve(shard, event, "retry", base, cap);
       }
-      log("outbox_resolution", result
+      log(event.type === webhookReceived ? "webhook_dispatch" : "outbox_resolution", result
         ? { shardId: shard.id, status: result.status === "pending" ? "retrying" : result.status,
-          attempt: result.attempt, latencyMs: Math.round(result.latency_ms) }
+          attempt: result.attempt, latencyMs: Math.round(result.latency_ms),
+          ...(event.type === webhookReceived ? { receiptId: event.id } : {}) }
         : { shardId: shard.id, status: "skipped" });
     } catch (cause) {
       log("outbox_dispatch_error", { shardId: shard.id, category: databaseError(cause).category });

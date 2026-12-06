@@ -1,5 +1,6 @@
 import { readDatabaseEndpoint, readDatabaseTuning, readShardEndpoints } from "@marketing/config";
 import type { DatabaseEndpoint } from "@marketing/config";
+import { parseWebhookWork, webhookJobType, webhookReceived } from "@marketing/contracts";
 import { sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { createPrimaryConnection } from "./connection.ts";
@@ -103,9 +104,17 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
       allowed = new Map(assigned.map(({ id, reference }) => [id, reference]));
       return assigned;
     },
-    authorize: (shard: JobShard, scope: JobScope) =>
-      control((db) => value<Authorization>(db, sql`select job_directory.authorize(${scope.actorId}::uuid, ${scope.organizationId}::uuid,
-        ${scope.workspaceId}::uuid, ${shard.id}::uuid, ${scope.routingVersion}::integer, ${shard.reference}) as value`)),
+    authorize: (shard: JobShard, scope: JobScope & { type?: string; version?: number; payload?: unknown }) => {
+      const args = sql`${scope.actorId}::uuid, ${scope.organizationId}::uuid, ${scope.workspaceId}::uuid,
+        ${shard.id}::uuid, ${scope.routingVersion}::integer, ${shard.reference}`;
+      if (scope.type === webhookReceived || scope.type === webhookJobType) {
+        const work = parseWebhookWork(scope.version ?? 0, scope.payload);
+        if (!work) return Promise.resolve<Authorization>("denied");
+        return control((db) => value<Authorization>(db,
+          sql`select webhook_directory.authorize(${work.bindingId}::uuid, ${args}) as value`));
+      }
+      return control((db) => value<Authorization>(db, sql`select job_directory.authorize(${args}) as value`));
+    },
     outbox: {
       due: (shard: JobShard, batch: number) => onShard(shard, async (db) =>
         (await db.execute<PendingEvent>(sql`select * from tenant_outbox.due(${batch}::integer)`)).rows),
@@ -120,6 +129,9 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
       prune: (shard: JobShard) => onShard(shard, async (db) => (await db.execute<{ events: number; audit: number }>(
         sql`select * from tenant_outbox.prune()`)).rows[0]!),
     },
+    maintainWebhooks: (shard: JobShard) => onShard(shard, async (db) =>
+      (await db.execute<{ pending: string; oldest_pending_ms: number; dead_lettered: string; pruned: number }>(
+        sql`select * from tenant_webhooks.maintain()`)).rows[0]),
     async check(shard: JobShard) {
       return onShard(shard, (db) => value<boolean>(db, sql`
         select has_function_privilege(current_user, 'tenant_jobs.claim(text,integer,integer)', 'EXECUTE') as value`));

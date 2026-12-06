@@ -18,6 +18,7 @@ import { checkDevelopmentDatabases, initializeDevelopmentShard } from "../../pac
 import { loadMigrationPlan, migrate } from "../../packages/db/dist/migrations.js";
 import { listen } from "../http.mjs";
 import { verifyOutbox } from "./outbox.mjs";
+import { verifyWebhooks } from "./webhooks.mjs";
 
 const requireDb = createRequire(new URL("../../packages/db/package.json", import.meta.url));
 const { Client, Pool } = requireDb("pg");
@@ -259,23 +260,24 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     for (const [stream, settings, shardId] of [["control", upgradeEnv], ["tenant", tenantEnv(shardB), shardIds[1]]]) {
       let before = await migrate(stream, "status", settings, shardId);
       assert.deepEqual(before.filter(({ status }) => status === "applied").map(({ version }) => version), [1, 2]);
-      if (stream === "tenant") {
-        // Reconstruct the exact F05.1 tenant ledger before the incremental F05.2 apply.
-        for (const { sql: migration, version, name, checksum } of (await loadMigrationPlan(stream)).slice(2, 4)) {
-          await oldTenant.query("begin");
-          try {
-            await oldTenant.query(migration);
-            await oldTenant.query("insert into tenant_meta.migration_history (version, name, checksum) values ($1, $2, $3)",
-              [version, name, checksum]);
-            await oldTenant.query("commit");
-          } catch (cause) {
-            await oldTenant.query("rollback");
-            throw cause;
-          }
+      // Reconstruct the exact F05.2 ledgers before applying the F05.3 migrations.
+      const previous = stream === "control" ? 8 : 5;
+      const owner = stream === "control" ? oldControl : oldTenant;
+      const metadata = stream + "_meta";
+      for (const { sql: migration, version, name, checksum } of (await loadMigrationPlan(stream)).slice(2, previous)) {
+        await owner.query("begin");
+        try {
+          await owner.query(migration);
+          await owner.query(`insert into ${metadata}.migration_history (version, name, checksum) values ($1, $2, $3)`,
+            [version, name, checksum]);
+          await owner.query("commit");
+        } catch (cause) {
+          await owner.query("rollback");
+          throw cause;
         }
-        before = await migrate(stream, "status", settings, shardId);
-        assert.deepEqual(before.filter(({ status }) => status === "pending").map(({ version }) => version), [5]);
       }
+      before = await migrate(stream, "status", settings, shardId);
+      assert.deepEqual(before.filter(({ status }) => status === "pending").map(({ version }) => version), [previous + 1]);
       const applied = await migrate(stream, "apply", settings, shardId);
       assert.deepEqual(applied, before.map((entry) => ({ ...entry, status: "applied" })));
       assert.deepEqual(await migrate(stream, "apply", settings, shardId), applied);
@@ -591,7 +593,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
 
     const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
     try {
-      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6, 7, 8]);
+      assert.deepEqual(ledger.map(({ version }) => version).sort(), [3, 4, 5, 6, 7, 8, 9]);
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
@@ -643,7 +645,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
     }
     const status = await migrate("control", "status", migrationEnv);
     assert.deepEqual(status.map(({ version, status }) => [version, status]),
-      [1, 2, 3, 4, 5, 6, 7, 8].map((version) => [version, "applied"]));
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].map((version) => [version, "applied"]));
     const gate = (await control.query("delete from control_meta.migration_history where version >= 4 returning version, name, checksum")).rows;
     try {
       assert.equal(await main.check(), true);
@@ -1484,6 +1486,27 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 90_000
       readerB: await connect(url(shardB, roles[4])),
       setActorDisabled: (actor, disabled) => control.query(
         "update control.actors set disabled_at = case when $2 then clock_timestamp() end where id = $1", [actor, disabled]),
+    });
+  });
+
+  await t.test("F05.3 compiled API and workers ingest, fence and recover signed webhooks", async (webhookTest) => {
+    const scopes = [
+      { organizationId: orgs[1], workspaceId: spaces[1], actorId: randomUUID() },
+      { organizationId: orgs[2], workspaceId: spaces[3], actorId: randomUUID() },
+    ];
+    for (const { actorId, organizationId } of scopes) {
+      await control.query("insert into control.actors (id) values ($1)", [actorId]);
+      await control.query("insert into control.organization_memberships values ($1, $2, 'admin')", [organizationId, actorId]);
+    }
+    const workerEnv = { NODE_ENV: "test", WORKER_DIRECTORY_URL: url(controlDb, controlWorkerRole),
+      DB_SHARD_ENDPOINT_REFS: primaryRef.join(","), DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "500",
+      DB_CONNECT_TIMEOUT_MS: "500", WORKER_LEASE_MS: "1600", WORKER_HEARTBEAT_MS: "200",
+      [primaryRef[0]]: url(shardA, shardWorkerRole), [primaryRef[1]]: url(shardB, shardWorkerRole) };
+    await verifyWebhooks(webhookTest, {
+      apiEnv: { ...env, DB_POOL_MAX: "5" }, workerEnv, control, ownerA, ownerB, scopes,
+      controlRuntime: await connect(url(controlDb, roles[1])), directoryWorker: await connect(url(controlDb, controlWorkerRole)),
+      runtime: await connect(url(shardA, roles[3])), reader: await connect(url(shardA, roles[4])),
+      shardWorker: await connect(url(shardA, shardWorkerRole)),
     });
   });
 });

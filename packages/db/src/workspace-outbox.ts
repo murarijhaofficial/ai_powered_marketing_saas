@@ -1,4 +1,4 @@
-import { parseEvent } from "@marketing/contracts";
+import { parseEvent, workspaceSettingsRemoved } from "@marketing/contracts";
 import type { RegisteredEvent } from "@marketing/contracts";
 import { sql } from "drizzle-orm";
 import type { DatabaseSession } from "./connection.ts";
@@ -14,7 +14,7 @@ export type EventMetadata = {
   availableAt?: Date;
 };
 
-export type EventInput = RegisteredEvent & EventMetadata;
+export type EventInput = Extract<RegisteredEvent, { type: typeof workspaceSettingsRemoved }> & EventMetadata;
 type EventReceipt = { id: string; inserted: boolean };
 
 export function createWorkspaceOutbox(db: DatabaseSession, scope: WorkspaceScope,
@@ -24,7 +24,7 @@ export function createWorkspaceOutbox(db: DatabaseSession, scope: WorkspaceScope
     record: (event: EventInput) => execute(async () => {
       const parsed = parseEvent(event.type, event.version, event.payload);
       const { idempotencyKey, correlationId, causationId, availableAt } = event;
-      if (!parsed || !uuid.test(idempotencyKey) || !uuid.test(correlationId) ||
+      if (!parsed || parsed.type !== workspaceSettingsRemoved || !uuid.test(idempotencyKey) || !uuid.test(correlationId) ||
           (causationId !== undefined && !uuid.test(causationId)) ||
           (availableAt !== undefined && (!(availableAt instanceof Date) || !Number.isFinite(availableAt.getTime())))) {
         throw failure("constraint");

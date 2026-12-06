@@ -1,3 +1,6 @@
+import { parseWebhookWork, webhookJobType } from "./webhooks.ts";
+import type { WebhookWork } from "./webhooks.ts";
+
 export const probeJobType = "internal.probe";
 
 export type ProbePayload = {
@@ -5,7 +8,7 @@ export type ProbePayload = {
   delayMs: number;
 };
 
-export type JobPayloads = { [probeJobType]: ProbePayload };
+export type JobPayloads = { [probeJobType]: ProbePayload; [webhookJobType]: WebhookWork };
 export type JobType = keyof JobPayloads;
 
 const registry = {
@@ -20,15 +23,16 @@ const registry = {
       return { result, delayMs };
     },
   },
-} satisfies { [T in JobType]: { version: number; parse(value: unknown): JobPayloads[T] | null } };
+};
 
 export type RegisteredJob = { [T in JobType]: { type: T; version: number; payload: JobPayloads[T] } }[JobType];
 
 export function parseJob(type: string, version: number, payload: unknown): RegisteredJob | null {
-  if (!Object.hasOwn(registry, type)) return null;
-  const registered = type as JobType;
-  const definition = registry[registered];
-  if (version !== definition.version) return null;
-  const parsed = definition.parse(payload);
-  return parsed ? { type: registered, version, payload: parsed } : null;
+  if (type === webhookJobType) {
+    const parsed = parseWebhookWork(version, payload);
+    return parsed && { type, version, payload: parsed };
+  }
+  if (type !== probeJobType || version !== registry[probeJobType].version) return null;
+  const parsed = registry[probeJobType].parse(payload);
+  return parsed && { type, version, payload: parsed };
 }

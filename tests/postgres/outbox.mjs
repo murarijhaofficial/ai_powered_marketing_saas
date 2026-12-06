@@ -8,17 +8,17 @@ import { fileURLToPath } from "node:url";
 import { AccessMode, createJobWorkerStore } from "../../packages/db/dist/index.js";
 import { workspaceSettingsRemoved } from "../../packages/contracts/dist/index.js";
 
-async function waitFor(check) {
+export async function waitFor(check, label = "the outbox process") {
   for (let attempt = 0; attempt < 160; attempt++) {
     if (await check()) return;
     await delay(50);
   }
-  assert.fail("Timed out waiting for the outbox process");
+  assert.fail(`Timed out waiting for ${label}`);
 }
 
 const systemRoot = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
 
-function launch(t, args, env, ipc = false) {
+export function launch(t, args, env, ipc = false) {
   const child = spawn(process.execPath, args, {
     env: { ...systemRoot, ...env }, stdio: ["ignore", "ignore", "ignore", ...(ipc ? ["ipc"] : [])],
   });
@@ -55,11 +55,16 @@ async function killAtBoundary(t, url, shard, event, boundary) {
   await kill();
 }
 
-async function startWorker(t, env, id) {
+export async function reservePort() {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
   const { port } = probe.address();
   await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+export async function startWorker(t, env, id) {
+  const port = await reservePort();
   const worker = launch(t, [fileURLToPath(new URL("../../apps/worker/dist/index.js", import.meta.url))], {
     ...env, WORKER_ID: id, WORKER_HEALTH_PORT: String(port), WORKER_POLL_MS: "50",
     WORKER_BACKOFF_BASE_MS: "100", WORKER_BACKOFF_CAP_MS: "100",

@@ -9,9 +9,11 @@ import type { AuthOptions } from "./auth.ts";
 import { createTenantManagementRouter } from "./tenant-management.ts";
 import type { TenantManagement } from "@marketing/db";
 import type { TransactionalEmail } from "./transactional-email.ts";
+import { createWebhookRouter } from "./webhooks.ts";
+import type { WebhookOptions } from "./webhooks.ts";
 
 export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOptions, management?: TenantManagement,
-  email?: TransactionalEmail): Express {
+  email?: TransactionalEmail, webhooks?: WebhookOptions): Express {
   const app = express();
   app.disable("x-powered-by");
   app.disable("etag");
@@ -33,8 +35,10 @@ export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOpti
       .json({ service: "api", status: ready ? "ready" : "unavailable" } satisfies HealthResponse);
   });
 
+  if (auth?.config.AUTH_TRUSTED_PROXIES) app.set("trust proxy", auth.config.AUTH_TRUSTED_PROXIES);
+  app.use("/v1/webhooks", createWebhookRouter(webhooks ?? { providers: [], receive: async () => "unmapped" }));
+
   if (auth) {
-    if (auth.config.AUTH_TRUSTED_PROXIES) app.set("trust proxy", auth.config.AUTH_TRUSTED_PROXIES);
     app.use("/v1/auth", createAuthRouter(auth, email));
     if (management) app.use("/v1", createTenantManagementRouter(auth, management, email));
   }

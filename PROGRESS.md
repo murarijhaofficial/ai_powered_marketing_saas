@@ -375,3 +375,34 @@ Final runs had zero failures and zero skips. The first PostgreSQL run reported o
 The control authorization decision and tenant write use separate transactions. Local route locks fence the enqueue, and the job worker rechecks actor access before execution. Control-plane event producers, provider side effects and cross-shard dispatch remain outside F05.2. Hosted fixture, recovery, delivery and production readiness remain open.
 
 Next action is maintainer review of the local F05.2 commit on `f04/workspace-shell`. The next recommended milestone is F05.3 webhook ingestion, pending separate direction.
+
+## 2026-12-06 · F05.3 Secure Webhook Ingestion and Processing
+
+Resumed `f04/workspace-shell` at `9c2bfcda9ce5819ebc7122d926d8a55d3c64b1d7`, the local record of the origin tip and the F05.2 checkpoint. Reviewed the 17 modified tracked files and nine untracked files from the interruption. Recovered the verification inputs, reinstalled from the previously verified cache in `%TEMP%/marketing-f053-recheck` and checked the copied files against the working tree. [B-006](BLOCKERS.md#b-006--f053-interrupted-toolchain-and-dependency-links)
+
+### Implementation and changed files
+
+- API ingress and adapter in `apps/api/src/{app,http-security,index,webhook-adapters,webhooks}.ts` and contracts in `packages/contracts/src/{events,index,jobs,webhooks}.ts`. Enforced signed raw bytes, a timestamp window, bounded JSON input, source and concurrency limits and explicit test-only configuration.
+- Database routing, schema gates and producer and worker interfaces in `packages/db/src/{index,job-worker,router,schema-version,webhooks,workspace-jobs,workspace-outbox}.ts`, with control migration `0009_webhook_bindings.sql` and tenant migration `0006_webhook_receipts.sql`. Permanently bound the provider account and resource to the original scope and committed the receipt with its outbox event. Used the receipt ID to deduplicate downstream jobs. [D-014](DECISIONS.md#d-014--route-signed-webhook-events-through-durable-provider-bindings)
+- Worker authorization, settlement and telemetry in `apps/worker/src/{dispatcher,handlers,runner}.ts`. Rechecked the binding before dispatch and execution, on heartbeat and before successful settlement. The synthetic probe has no external side effects.
+- Added `tests/webhook-fixture.mjs`, `tests/unit/webhooks.test.mjs`, `tests/integration/webhooks.test.mjs` and `tests/postgres/webhooks.mjs`. Updated the unit migration assertions, PostgreSQL migration and fixture runner, and outbox process helpers in `tests/unit/database.test.mjs` and `tests/postgres/{database.test,outbox}.mjs`.
+- Updated architecture, security, migration, worker and outbox documentation and completed the [webhook operations runbook](docs/WEBHOOKS.md). Updated task, blocker and decision records. The dependency manifests and lockfile retain their prior versions.
+
+### Verification
+
+| Check | Verified result |
+| --- | --- |
+| Toolchain | Node.js 24.23.0 and pnpm 11.7.0. Frozen offline install passed the cached supply-chain policy check and reused all 270 packages. |
+| Lint, typecheck, build | `pnpm lint`, `pnpm typecheck` and `pnpm build` passed. |
+| Unit and integration | `pnpm test` passed 25 unit and 17 integration tests. |
+| PostgreSQL | `pnpm test:postgres` passed 21 entries on PostgreSQL 17.12 with two tenant shard databases and a physical streaming standby. The compiled API and independent workers verified concurrent duplicate delivery, conflicting payload rejection, receipt and outbox rollback at commit, lost acknowledgement recovery, downstream deduplication, revocation before dispatch and during execution, worker termination and reclaim, retry exhaustion, audited outbox replay and receipt pruning. Restricted grants and the existing FORCE RLS regressions passed. |
+| Migration integrity | All 13 prior SHA-256 checksums matched F05.2 in the workspace and verification checkout using the migrator's CRLF handling. Clean initialization, control version 8 to 9 and tenant version 5 to 6 upgrades, and repeat application passed. |
+| Production smoke | `pnpm test:smoke` passed one test. |
+
+The first complete suite had zero failures and zero skips. Early attempts failed because of an incomplete dependency tree, TypeScript declaration errors (TS1360, TS2344 and TS2742) and an unused test import. The incomplete build also produced two PostgreSQL test-file startup failures and a smoke connection reset. Reinstalling with the verified cache and correcting the code and fixture resolved those failures. A fresh loopback cluster replaced the interrupted database files. [B-006](BLOCKERS.md#b-006--f053-interrupted-toolchain-and-dependency-links) · [B-007](BLOCKERS.md#b-007--f053-interrupted-postgresql-cluster)
+
+The next PostgreSQL run passed 19 entries and failed the webhook case and its parent, with zero skips. Terminating the worker also interrupted an earlier job, whose valid second attempt failed the fixture's one-attempt assertion. After sequencing the fixture's earlier work before the intentional termination, lint and all 21 PostgreSQL entries passed on rerun. The final checks also verified the chunked request limit, strict challenge query parsing and the exact startup error when a synthetic secret is configured outside tests. The final results have zero failures and zero skips.
+
+The disposable PostgreSQL standby and primary shut down cleanly after the final run. Ingress rate limits apply per API instance. Control revocation can race with a transaction that already received authorization. The worker rechecks authorization through execution, and its synthetic handler makes no external writes. Hosted verification remains outside this checkpoint. [Security details](docs/SECURITY.md#webhook-ingress)
+
+Next action is maintainer review of the local F05.3 commit on `f04/workspace-shell` against this checkpoint and the webhook runbook.

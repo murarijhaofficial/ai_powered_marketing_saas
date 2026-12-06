@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import type { readWorkerQueueEnv } from "@marketing/config";
-import { parseJob } from "@marketing/contracts";
+import { parseJob, webhookJobType } from "@marketing/contracts";
 import { databaseError } from "@marketing/db";
 import type { ClaimedJob, JobResult, JobShard, JobWorkerStore } from "@marketing/db";
 import { dispatchOutbox } from "./dispatcher.ts";
@@ -101,9 +101,11 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
       }
       if (abort.signal.reason === shutdownReason) return;
       const status = await store.finish(shard, job, worker, result, base, cap);
-      log("job_settled", {
+      log(job.type === webhookJobType ? "webhook_job_settled" : "job_settled", {
         jobId: job.id, correlationId: job.correlationId, attempt: job.attempt,
         status: status ?? "lease_lost", durationMs: Math.round(performance.now() - start),
+        ...(job.type === webhookJobType ? { receiptId: job.idempotencyKey } : {}),
+        ...(job.type === webhookJobType && "reason" in result ? { reason: result.reason } : {}),
       });
     } catch (cause) {
       reportFailure("job_settlement_error", cause);
@@ -123,9 +125,11 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
     const pruned = await store.prune(shard);
     const outbox = await store.outbox.metrics(shard);
     const outboxPruned = await store.outbox.prune(shard);
+    const webhooks = await store.maintainWebhooks(shard);
     lastMaintenance.set(shard.id, performance.now());
     log("queue_snapshot", { shardId: shard.id, ...counts, pruned });
     log("outbox_snapshot", { shardId: shard.id, ...outbox, pruned: outboxPruned });
+    log("webhook_snapshot", { shardId: shard.id, ...webhooks });
   }
 
   async function tick() {

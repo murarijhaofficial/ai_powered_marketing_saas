@@ -3,12 +3,14 @@ import { randomInt } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { readDatabaseEndpoint, readDatabaseTuning, readJobDefaults, readShardEndpoints } from "@marketing/config";
 import { workspaceSettingsRemoved } from "@marketing/contracts";
+import type { VerifiedWebhook } from "@marketing/contracts";
 import { sql } from "drizzle-orm";
 import { createAuthStore } from "./auth.ts";
 import { createPrimaryConnection, createReplicaConnection } from "./connection.ts";
-import type { DatabaseConnection } from "./connection.ts";
+import type { DatabaseConnection, DatabaseSession } from "./connection.ts";
 import { verifyNeonEndpoint } from "./database-roles.ts";
 import { createShardDirectory } from "./directory.ts";
+import type { ShardRoute } from "./directory.ts";
 import { databaseError, failure } from "./errors.ts";
 import { createPoolCache } from "./pool-cache.ts";
 import { createReplicaHealth } from "./replica-health.ts";
@@ -22,6 +24,8 @@ import { createWorkspaceJobs } from "./workspace-jobs.ts";
 import type { WorkspaceJobs } from "./workspace-jobs.ts";
 import { createWorkspaceOutbox } from "./workspace-outbox.ts";
 import type { EventMetadata, WorkspaceOutbox } from "./workspace-outbox.ts";
+import { acceptWebhook, resolveWebhook } from "./webhooks.ts";
+import type { WebhookDisposition } from "./webhooks.ts";
 
 export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
 export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
@@ -71,7 +75,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
   async function runTransaction<T>(
     target: { context: TenantContext } | { workspace: WorkspaceScope } | { workspace: WorkspaceTarget; sessionDigest: string },
     mode: AccessMode,
-    run: WorkspaceOperation<T>,
+    run: (repositories: Parameters<WorkspaceOperation<T>>[0], db: DatabaseSession, schema: number, route: ShardRoute) => Promise<T>,
   ): Promise<T> {
     try {
       if (closing) throw failure("unavailable");
@@ -91,7 +95,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
         tenantContextFromAuthorization({ ...scope, actorId: route.actorId ?? "" });
       let entered = false;
       const onConnection = (connection: DatabaseConnection, replica = false) => connection.transaction(!writable, async (db) => {
-        await requireRuntimeSchema(db, "tenant", replica);
+        const schema = await requireRuntimeSchema(db, "tenant", replica);
         await db.execute(sql`select set_config('app.organization_id', ${scope.organizationId}, true),
           set_config('app.workspace_id', ${scope.workspaceId}, true)`);
         const fenced = await db.execute<{ matches: boolean }>(sql`
@@ -113,7 +117,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
         };
         entered = true;
         try {
-          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox }));
+          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox }, db, schema, route));
           repositories.finish();
           return result;
         } catch (error) {
@@ -153,6 +157,18 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
   }
 
   return {
+    async receiveWebhook(event: VerifiedWebhook, correlation: string, signal: AbortSignal): Promise<WebhookDisposition> {
+      const workspace = await resolveWebhook(directory, event);
+      signal.throwIfAborted();
+      if (!workspace) return "unmapped";
+      return runTransaction({ workspace }, AccessMode.WRITE, async (_repositories, db, schema, route) => {
+        const current = await resolveWebhook(directory, event);
+        if (current?.id !== workspace.id || current.actorId !== workspace.actorId ||
+            current.organizationId !== workspace.organizationId || current.workspaceId !== workspace.workspaceId) return "unmapped";
+        signal.throwIfAborted();
+        return acceptWebhook(db, schema, route, workspace, event, correlation);
+      });
+    },
     auth: createAuthStore(directory),
     management: createTenantManagement(directory, (ref, run) => useEndpoint(ref, "primary", run),
       (sessionDigest, workspace) => runTransaction({ workspace, sessionDigest }, AccessMode.CONSISTENT_READ, async () => {})),

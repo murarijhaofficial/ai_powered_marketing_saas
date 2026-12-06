@@ -18,3 +18,7 @@ export { parseJob, probeJobType } from "./jobs.ts";
 export type { JobPayloads, JobType, RegisteredJob } from "./jobs.ts";
 export { parseEvent, workspaceSettingsRemoved } from "./events.ts";
 export type { EventType, RegisteredEvent } from "./events.ts";
+export {
+  parseSyntheticWebhook, parseWebhookWork, syntheticEventType, syntheticProvider, webhookIdentifier, webhookJobType, webhookReceived,
+} from "./webhooks.ts";
+export type { VerifiedWebhook, WebhookResource, WebhookWork } from "./webhooks.ts";

@@ -2,7 +2,7 @@
 
 Keep one entry per blocker. Use a stable ID and a status of Open or Resolved. Record the sanitized error exactly as observed. If a preflight stopped before an operation ran, record the observed preflight result. Keep resolved entries with their verification evidence.
 
-F05.2 uses the verified local toolchain and disposable PostgreSQL procedure from B-004 and B-005. Hosted fixture, reader and recovery verification under B-002 and B-003, hosted email delivery, and production release readiness remain open outside F05.2.
+F05.3 uses the verified local toolchain and disposable PostgreSQL procedure. Its recovery is recorded in B-006 and B-007. Hosted fixture, reader and recovery verification under B-002 and B-003, hosted email delivery, and production release readiness remain open.
 
 ## B-001 · Neon development migrators lack CREATE
 
@@ -46,6 +46,30 @@ GRANT CREATE ON DATABASE marketing_shard_01 TO shard_migrator;
 | Security considerations | The lockfile changes add two internal workspace links. The resolved third-party dependencies and repository dependency policies are unchanged. Only npm registry access was used for installation. |
 | Verification | pnpm verified all 314 lockfile entries and reused all 270 installed packages from the cache. |
 | Status | Resolved on 2026-12-05. |
+
+## B-006 · F05.3 interrupted toolchain and dependency links
+
+| Field | Detail |
+| --- | --- |
+| Current task | F05.3 local verification |
+| Observed failure | The default Node was 24.16.0. npm reported `ENOTCACHED` for package metadata and `EPERM: operation not permitted, mkdtemp` for the read-only npm cache. A pnpm install attempt against a different store reported `[ERR_SQLITE_ERROR] unable to open database file`. The recovered modules tree passed an incremental install but ESLint reported `Cannot find module 'debug'`. |
+| Cause | The pinned Node tarball and verified pnpm store remained available. The default cache was read-only and the interrupted Windows modules tree lacked dependency links. |
+| Required external action | None. Recover Node from its integrity-checked npm cache entry and create a clean verification modules tree with the workspace's pnpm pin and the original verified store. |
+| Security considerations | Preserve the frozen lockfile and package integrity, verified supply-chain policy cache and TLS settings. Use only the tracked files and scoped untracked source in the verification checkout. |
+| Verification | Node 24.23.0 and pnpm 11.7.0 ran `install --offline --frozen-lockfile` against a clean temporary tree. pnpm confirmed cached policy verification and reused all 270 packages without downloading. |
+| Status | Resolved on 2026-12-06. |
+
+## B-007 · F05.3 interrupted PostgreSQL cluster
+
+| Field | Detail |
+| --- | --- |
+| Current task | F05.3 disposable PostgreSQL verification |
+| Observed failure | The interrupted cluster had no running process. Direct startup reported `FATAL:  could not open directory "pg_notify": No such file or directory`. |
+| Cause | A required directory was missing in the recovered temporary cluster. |
+| Required external action | None. Initialize a fresh disposable PostgreSQL 17.12 cluster and start the primary and standby directly on loopback. |
+| Security considerations | Use isolated fixture databases and restricted roles on the loopback cluster. Keep application and hosted database credentials out of the test environment. |
+| Verification | The new primary accepted local connections and the standby reported streaming WAL from it. |
+| Status | Resolved on 2026-12-06. |
 
 ## B-005 · F05.1 Windows PostgreSQL launcher
 

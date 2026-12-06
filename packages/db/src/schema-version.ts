@@ -10,7 +10,9 @@ export const onboardingVersion = 6;
 export const accountActionsVersion = 7;
 export const tenantProvisioningVersion = 3;
 export const outboxVersion = 5;
-export const schemaVersion = { control: 8, tenant: outboxVersion } as const;
+export const webhookDirectoryVersion = 9;
+export const webhookReceiptVersion = 6;
+export const schemaVersion = { control: webhookDirectoryVersion, tenant: webhookReceiptVersion } as const;
 const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 

@@ -12,9 +12,13 @@ Vercel commercial plan for production; Render always-on API and worker; Neon pri
 
 ## Background jobs
 
-Each tenant primary holds its workspace queue. Authorized server code enqueues or cancels jobs inside the existing workspace write transaction. The independent worker reads active and draining shard references from the control primary, resolves them through its environment allowlist, and verifies each shard's identity and schema before using it. Workers claim due jobs with PostgreSQL row locks and execute the handler outside the claim transaction. Leases provide at-least-once execution. The only registered handler is a side-effect-free internal probe. See [background worker operations](BACKGROUND-WORKER.md).
+Each tenant primary holds its workspace queue. Authorized server code enqueues or cancels jobs inside the existing workspace write transaction. The independent worker reads active and draining shard references from the control primary, resolves them through its environment allowlist, and verifies each shard's identity and schema before using it. Workers claim due jobs with PostgreSQL row locks and execute the handler outside the claim transaction. Leases provide at-least-once execution. The internal and synthetic webhook handlers are side-effect-free probes. See [background worker operations](BACKGROUND-WORKER.md).
 
 F05.2 records workspace domain events in the same tenant-primary transaction as their business changes. The worker authorizes a due event on the control primary, then uses a revision check and row lock to enqueue its job and acknowledge it in one tenant transaction. Direct transactional enqueue remains the path for write operations with a single known job. [Transactional outbox](TRANSACTIONAL-OUTBOX.md)
+
+## Webhooks
+
+Express verifies a provider-specific signature on the received bytes before parsing. A control-primary binding maps the verified provider account and resource to the workspace and processing actor. The tenant-primary transaction records a receipt and its outbox event together. The API sends `202` after commit. A retry uses the same provider event ID and body, while the worker uses the receipt ID as the downstream job key. Both outbox dispatch and job execution recheck the binding and route. [Webhook operations](WEBHOOKS.md)
 
 ## References
 https://neon.com/docs/introduction/read-replicas

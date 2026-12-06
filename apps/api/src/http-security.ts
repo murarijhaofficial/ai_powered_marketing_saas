@@ -18,7 +18,7 @@ export function unauthenticated(response: Response) {
   error(response, 401, "UNAUTHENTICATED", "Sign in to continue.");
 }
 
-function rateLimitAddress(request: Request) {
+export function rateLimitAddress(request: Request) {
   const selected = request.ip ?? "";
   const address = isIP(selected) ? selected : request.socket.remoteAddress ?? "";
   if (isIP(address) === 4) return address;

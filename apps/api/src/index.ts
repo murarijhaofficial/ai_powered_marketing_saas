@@ -2,15 +2,26 @@ import { createServer } from "node:http";
 import { readApiEnv, readAuthEnv, readDatabaseTuning } from "@marketing/config";
 import { createControlAuth, createDatabase, createTenantRouter } from "@marketing/db";
 import { createApp } from "./app.ts";
+import { syntheticWebhookAdapter } from "./webhook-adapters.ts";
 
 function start() {
   const env = readApiEnv(process.env);
+  const syntheticSecret = process.env.WEBHOOK_SYNTHETIC_SECRET;
+  if (syntheticSecret !== undefined && (env.NODE_ENV !== "test" || !/^[0-9a-f]{64}$/.test(syntheticSecret))) {
+    throw new Error("Invalid environment variables: WEBHOOK_SYNTHETIC_SECRET");
+  }
   const authConfig = readAuthEnv(process.env);
   const tenants = process.env.DB_SHARD_ENDPOINT_REFS !== undefined ? createTenantRouter(process.env) : undefined;
   const control = tenants ?? (authConfig ? createControlAuth(process.env) : undefined);
   const database = control ?? (env.DATABASE_URL && createDatabase(env.DATABASE_URL, readDatabaseTuning(process.env)));
   const auth = authConfig && control ? { config: authConfig, store: control.auth } : undefined;
   const management = auth && tenants?.management;
+  if (syntheticSecret && !tenants) throw new Error("Invalid environment variables: DB_SHARD_ENDPOINT_REFS");
+  const webhooks = syntheticSecret && tenants ? {
+    providers: [syntheticWebhookAdapter(syntheticSecret)],
+    receive: tenants.receiveWebhook,
+    observe: (data: object) => console.info(JSON.stringify({ service: "api", event: "webhook_ingress", ...data })),
+  } : undefined;
   let draining = false;
   const server = createServer(
     { requestTimeout: 15_000, headersTimeout: 10_000 },
@@ -18,7 +29,7 @@ function start() {
       if (draining) return false;
       const ready = await (management ? management.check() : auth ? auth.store.check() : database?.check());
       return ready === true && !draining;
-    }, auth, management),
+    }, auth, management, undefined, webhooks),
   );
   const host = env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
 
