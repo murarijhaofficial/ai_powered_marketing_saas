@@ -114,3 +114,15 @@ Store workspace events on the same primary as their business records. Authorize 
 Resolve the signed provider account and resource on the control primary. Reserve that tuple for its original workspace and processing actor after revocation. Store the bounded receipt and matching outbox event in one tenant-primary transaction. Use the receipt ID as the downstream job key and check the binding through dispatch and execution.
 
 Tenant identifiers and destinations come from the directory. Identical retries acknowledge the committed receipt, and conflicting bytes under the same retained event ID receive a conflict. Separate control and tenant transactions leave a revocation race for already authorized work. The only provider in F05.3 is an explicitly enabled test adapter with a handler that has no external side effects. [Webhook operations](docs/WEBHOOKS.md)
+
+## D-015 · Bound distributed admission and authorization without cross-database transactions
+
+- **Date** 2026-12-10
+- **Status** Accepted
+- **Task** F05.4
+
+Use database-owned minute ceilings on the control primary for verified webhook global, provider and HMAC source buckets. Keep local admission before signature verification and require deployment ingress abuse controls separately. A shared-counter outage denies persistence. Do not introduce another queue or rate-limit service for F05.
+
+Obtain fresh control authorization at dispatch, lease renewal and successful or retry settlement. Carry a two-second database-clock deadline into the tenant transaction and enforce it through deferred triggers after lock waits and during commit processing. Include organization suspension in workspace authorization. This bounds stale decisions; it cannot provide atomic revocation across independent databases or protect against compromised service credentials. Require synchronized database clocks and downstream authorization, lease fencing, idempotency and uncertain-outcome reconciliation before enabling external mutations.
+
+Poll shards with bounded independent lanes and per-shard cooldown. Bound pool admission and cache size, expose sanitized operational records, preserve active retention dependencies, and permit schema-owner dead-letter replay only with a ticket and the original operation identity. Hosted collection, alerts, restore drills and rollout remain separate release requirements. [Operational contract](docs/F05-OPERATIONS.md)

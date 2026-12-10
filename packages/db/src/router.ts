@@ -24,7 +24,7 @@ import { createWorkspaceJobs } from "./workspace-jobs.ts";
 import type { WorkspaceJobs } from "./workspace-jobs.ts";
 import { createWorkspaceOutbox } from "./workspace-outbox.ts";
 import type { EventMetadata, WorkspaceOutbox } from "./workspace-outbox.ts";
-import { acceptWebhook, resolveWebhook } from "./webhooks.ts";
+import { acceptWebhook, resolveWebhook, takeWebhookRate } from "./webhooks.ts";
 import type { WebhookDisposition } from "./webhooks.ts";
 
 export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
@@ -97,7 +97,8 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
       const onConnection = (connection: DatabaseConnection, replica = false) => connection.transaction(!writable, async (db) => {
         const schema = await requireRuntimeSchema(db, "tenant", replica);
         await db.execute(sql`select set_config('app.organization_id', ${scope.organizationId}, true),
-          set_config('app.workspace_id', ${scope.workspaceId}, true)`);
+          set_config('app.workspace_id', ${scope.workspaceId}, true),
+          set_config('app.authorization_expires_at', ${route.authorization_expires_at}, true)`);
         const fenced = await db.execute<{ matches: boolean }>(sql`
           select tenant.route_matches(${route.shard_id}::uuid, ${route.routing_version}::integer, ${writable}::boolean) as matches`);
         if (!fenced.rows[0]?.matches) throw failure("stale_route");
@@ -157,14 +158,13 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
   }
 
   return {
+    poolMetrics: () => ({ control: directory.stats(), shards: cache.stats() }),
+    takeWebhookRate: (provider: string, source: string) => takeWebhookRate(directory, provider, source),
     async receiveWebhook(event: VerifiedWebhook, correlation: string, signal: AbortSignal): Promise<WebhookDisposition> {
       const workspace = await resolveWebhook(directory, event);
       signal.throwIfAborted();
       if (!workspace) return "unmapped";
       return runTransaction({ workspace }, AccessMode.WRITE, async (_repositories, db, schema, route) => {
-        const current = await resolveWebhook(directory, event);
-        if (current?.id !== workspace.id || current.actorId !== workspace.actorId ||
-            current.organizationId !== workspace.organizationId || current.workspaceId !== workspace.workspaceId) return "unmapped";
         signal.throwIfAborted();
         return acceptWebhook(db, schema, route, workspace, event, correlation);
       });

@@ -30,6 +30,8 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
   let readyAt = -Infinity;
   let lastShard: string | undefined;
   let nextOutboxShard = 0;
+  let lastControlMaintenance = -Infinity;
+  const failures = new Map<string, { count: number; retryAt: number }>();
   let stopping: Promise<void> | undefined;
 
   function reportFailure(event: string, cause: unknown) {
@@ -104,8 +106,8 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
       log(job.type === webhookJobType ? "webhook_job_settled" : "job_settled", {
         jobId: job.id, correlationId: job.correlationId, attempt: job.attempt,
         status: status ?? "lease_lost", durationMs: Math.round(performance.now() - start),
+        ...("reason" in result ? { reason: result.reason } : {}),
         ...(job.type === webhookJobType ? { receiptId: job.idempotencyKey } : {}),
-        ...(job.type === webhookJobType && "reason" in result ? { reason: result.reason } : {}),
       });
     } catch (cause) {
       reportFailure("job_settlement_error", cause);
@@ -134,62 +136,57 @@ export function createWorkerRunner(store: JobWorkerStore, options: Options, log:
 
   async function tick() {
     const shards = await store.refreshShards();
+    if (performance.now() - lastControlMaintenance >= maintenanceInterval) {
+      log("control_cleanup", { ...await store.maintainControl() });
+      log("database_pool_snapshot", store.poolMetrics());
+      lastControlMaintenance = performance.now();
+    }
     for (const id of lastMaintenance.keys()) {
       if (!shards.some((shard) => shard.id === id)) lastMaintenance.delete(id);
     }
+    for (const id of failures.keys()) if (!shards.some((shard) => shard.id === id)) failures.delete(id);
     let healthy = shards.length > 0;
-    // Check all assigned shards independently of claim capacity.
-    for (const shard of shards) {
-      if (poll.signal.aborted) return;
+    const start = shards.findIndex(({ id }) => id === lastShard) + 1;
+    let cursor = 0;
+    let claiming = 0;
+    let claimed = 0;
+    async function visit(shard: JobShard) {
+      const previous = failures.get(shard.id);
+      if (previous && previous.retryAt > performance.now()) { healthy = false; return; }
       try {
         await maintain(shard);
-      } catch (cause) {
-        healthy = false;
-        reportFailure("queue_maintenance_error", cause);
-      }
-    }
-    const visited = new Set<string>();
-    const start = shards.findIndex(({ id }) => id === lastShard) + 1;
-    let empty = 0;
-    let claimed = 0;
-    for (let index = start; empty < shards.length &&
-      Math.max(claimed, active.size) < options.WORKER_CONCURRENCY; index++) {
-      if (poll.signal.aborted) return;
-      const shard = shards[index % shards.length]!;
-      lastShard = shard.id;
-      try {
-        if (!visited.has(shard.id)) {
-          visited.add(shard.id);
-          const recovered = await store.recover(shard, base, cap);
-          if (recovered.length) log("expired_leases_recovered", { outcomes: recovered });
+        const recovered = await store.recover(shard, base, cap);
+        if (recovered.length) log("expired_leases_recovered", { shardId: shard.id, outcomes: recovered });
+        if (poll.signal.aborted) return;
+        // Reserve a slot before awaiting a claim in another shard lane.
+        if (active.size + claiming < options.WORKER_CONCURRENCY && claimed < options.WORKER_CONCURRENCY) {
+          claiming++;
+          try {
+            const job = await store.claim(shard, worker, lease, options.WORKER_JOB_TIMEOUT_MS);
+            if (job && !poll.signal.aborted) { launch(shard, job); claimed++; }
+          } finally { claiming--; }
         }
         if (poll.signal.aborted) return;
-        const job = await store.claim(shard, worker, lease, options.WORKER_JOB_TIMEOUT_MS);
-        if (poll.signal.aborted) return; // An in-flight claim will expire without being executed.
-        if (job) {
-          launch(shard, job);
-          claimed++;
-          empty = 0;
-          continue;
-        }
+        // Stop building a downstream backlog while every execution slot is busy.
+        if (active.size < options.WORKER_CONCURRENCY) await dispatchOutbox(store, shard, poll.signal, base, cap, log);
+        failures.delete(shard.id);
+        lastShard = shard.id;
       } catch (cause) {
         healthy = false;
-        reportFailure("queue_poll_error", cause);
-      }
-      empty++;
-    }
-    const outboxStart = nextOutboxShard;
-    nextOutboxShard = shards.length ? (outboxStart + 1) % shards.length : 0;
-    for (let offset = 0; offset < shards.length; offset++) {
-      if (poll.signal.aborted) return;
-      const shard = shards[(outboxStart + offset) % shards.length]!;
-      try {
-        await dispatchOutbox(store, shard, poll.signal, base, cap, log);
-      } catch (cause) {
-        healthy = false;
-        reportFailure("outbox_poll_error", cause);
+        const count = Math.min((previous?.count ?? 0) + 1, 10);
+        const retryMs = Math.round(Math.min(60_000, 500 * 2 ** (count - 1)) * (0.5 + Math.random() * 0.5));
+        failures.set(shard.id, { count, retryAt: performance.now() + retryMs });
+        log("shard_poll_error", { shardId: shard.id, category: databaseError(cause).category, retryMs });
       }
     }
+    async function lane() {
+      while (cursor < shards.length && !poll.signal.aborted) {
+        const shard = shards[(start + nextOutboxShard + cursor++) % shards.length]!;
+        await visit(shard);
+      }
+    }
+    nextOutboxShard = shards.length ? (nextOutboxShard + 1) % shards.length : 0;
+    await Promise.all(Array.from({ length: Math.min(options.WORKER_SHARD_CONCURRENCY, shards.length) }, lane));
     readyAt = healthy ? performance.now() : -Infinity;
   }
 

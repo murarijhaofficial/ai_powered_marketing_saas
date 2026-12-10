@@ -12,6 +12,8 @@ Provision the existing F05.1 worker logins before migrations. Apply tenant migra
 
 From F05.3, apply control through version 9 and tenant through version 6 before starting the worker. Webhook dispatch uses the same outbox revision fence and adds a receipt and binding check. Review the webhook runbook before replaying one of its dead letters. [Webhook operations](WEBHOOKS.md#monitor-and-recover)
 
+F05.4 supersedes those worker versions with control 10 and tenant 7, fresh store-boundary authorization, deferred commit deadlines, bounded shard lanes and dependency-aware retention. Dispatch pauses while local job slots are full. [Current rollout and operations](F05-OPERATIONS.md)
+
 The worker polls up to 10 due events per shard per cycle and shares the F05.1 poll interval, retry settings, health endpoints and shutdown deadline. Snapshots include pending count, dispatchable count, oldest pending age, retained dead letters, retained duplicate submissions and cleanup counts. Pending age includes future-scheduled events. Use `outbox_resolution` statuses and attempt numbers for dispatches, retries, permanent failures and dead letters. The latency is measured from event creation to resolution. A skipped resolution can mean a competing dispatcher committed or holds the row lock. Poll and dispatch errors use sanitized category labels. Investigate persistently growing pending age, repeated route failures, dead letters and absent snapshots. [Worker health and configuration](BACKGROUND-WORKER.md)
 
 ## Dispatch and ordering

@@ -127,6 +127,7 @@ const workerQueue = z.object({
   WORKER_ID: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
   WORKER_POLL_MS: boundedInteger(25, 60_000).default(1_000),
   WORKER_CONCURRENCY: boundedInteger(1, 32).default(2),
+  WORKER_SHARD_CONCURRENCY: boundedInteger(1, 8).default(2),
   WORKER_LEASE_MS: boundedInteger(1_000, 600_000).default(30_000),
   WORKER_HEARTBEAT_MS: boundedInteger(100, 120_000).default(5_000),
   WORKER_JOB_TIMEOUT_MS: boundedInteger(100, 900_000).default(60_000),

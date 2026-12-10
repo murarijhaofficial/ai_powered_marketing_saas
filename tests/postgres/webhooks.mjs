@@ -203,6 +203,11 @@ export async function verifyWebhooks(t, {
   assert.equal((await jobs(ownerB, (await receipt(ownerB, retry)).id)).length, 1);
   await Promise.all([replacement.kill(), parallel.kill()]);
   await ownerB.query("update tenant_webhooks.receipts set expires_at = clock_timestamp() - interval '1 second' where id = $1", [b.id]);
+  assert.equal((await ownerB.query("select * from tenant_webhooks.maintain()")).rows[0].pruned, 0);
+  await ownerB.query("update tenant_jobs.jobs set completed_at = clock_timestamp() - interval '31 days' where idempotency_key = $1", [b.id]);
+  await ownerB.query("update tenant_outbox.events set completed_at = clock_timestamp() - interval '31 days' where id = $1", [b.id]);
+  await ownerB.query("select tenant_jobs.prune()");
+  await ownerB.query("select tenant_outbox.prune()");
   const maintenance = await ownerB.query("select * from tenant_webhooks.maintain()");
   assert.equal(maintenance.rows[0].pruned, 1);
   assert.equal(await receipt(ownerB, otherShard), undefined);

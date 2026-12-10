@@ -20,6 +20,8 @@ F05.2 records workspace domain events in the same tenant-primary transaction as 
 
 Express verifies a provider-specific signature on the received bytes before parsing. A control-primary binding maps the verified provider account and resource to the workspace and processing actor. The tenant-primary transaction records a receipt and its outbox event together. The API sends `202` after commit. A retry uses the same provider event ID and body, while the worker uses the receipt ID as the downstream job key. Both outbox dispatch and job execution recheck the binding and route. [Webhook operations](WEBHOOKS.md)
 
+F05.4 shares verified ingress rate accounting on the control primary. Organization suspension and fresh decisions gate tenant work; deferred tenant triggers bound decisions to two seconds through commit processing. Polling lanes, shard cooldown, finite database deadlines and bounded pool admission isolate shard failures. Retention preserves active dependencies and audited replay keeps operation identity. Control and tenant transactions remain independent, so revocation races within that short deadline are explicit. [Operational guarantees and release gates](F05-OPERATIONS.md)
+
 ## References
 https://neon.com/docs/introduction/read-replicas
 https://neon.com/docs/connect/connection-pooling

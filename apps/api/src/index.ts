@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createHmac } from "node:crypto";
 import { readApiEnv, readAuthEnv, readDatabaseTuning } from "@marketing/config";
 import { createControlAuth, createDatabase, createTenantRouter } from "@marketing/db";
 import { createApp } from "./app.ts";
@@ -20,9 +21,15 @@ function start() {
   const webhooks = syntheticSecret && tenants ? {
     providers: [syntheticWebhookAdapter(syntheticSecret)],
     receive: tenants.receiveWebhook,
+    takeRate: (provider: string, source: string) => tenants.takeWebhookRate(provider,
+      createHmac("sha256", Buffer.from(syntheticSecret, "hex")).update("webhook-rate:" + source).digest("hex")),
     observe: (data: object) => console.info(JSON.stringify({ service: "api", event: "webhook_ingress", ...data })),
   } : undefined;
   let draining = false;
+  const metrics = setInterval(() => {
+    if (database) console.info(JSON.stringify({ service: "api", event: "database_pool_snapshot", ...database.poolMetrics() }));
+  }, 60_000);
+  metrics.unref();
   const server = createServer(
     { requestTimeout: 15_000, headersTimeout: 10_000 },
     createApp(async () => {
@@ -45,6 +52,7 @@ function start() {
   function shutdown() {
     if (draining) return;
     draining = true;
+    clearInterval(metrics);
 
     const deadline = setTimeout(() => {
       console.error(JSON.stringify({ service: "api", event: "shutdown_timeout" }));

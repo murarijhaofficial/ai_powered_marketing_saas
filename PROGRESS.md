@@ -406,3 +406,77 @@ The next PostgreSQL run passed 19 entries and failed the webhook case and its pa
 The disposable PostgreSQL standby and primary shut down cleanly after the final run. Ingress rate limits apply per API instance. Control revocation can race with a transaction that already received authorization. The worker rechecks authorization through execution, and its synthetic handler makes no external writes. Hosted verification remains outside this checkpoint. [Security details](docs/SECURITY.md#webhook-ingress)
 
 Next action is maintainer review of the local F05.3 commit on `f04/workspace-shell` against this checkpoint and the webhook runbook.
+
+## 2026-12-06 · F05.4 resumed implementation checkpoint
+
+- Revision: `f04/workspace-shell`, `537984f2aeb0a3c95ef6e0651f1907f34df139c0`; 19 modified tracked files and four new files recovered, no staged changes. Existing implementation preserved.
+- Completed review: existing shared verified webhook limiter, source selection, authorization deadline fencing, bounded pools, shard polling cooldown and operational migrations inspected. Runbook draft and six operational scenarios already exist.
+- Last verified checkpoint: F05.3 suite recorded above. Recovered F05.4 temporary logs show 25/28 PostgreSQL entries passed; the healthy-shard failure test timed out at initial worker readiness (its parent entries also failed). These are historical logs, not a new verification.
+- Pending: diagnose that readiness failure; finish operational/regression coverage; verify all 15 old migration checksums; run lint, typecheck, test, test:postgres, build and test:smoke; complete handoff documents; review staged diff and commit locally. F06 remains untouched.
+- Current failure: `Timed out waiting for worker before outage` in `tests/postgres/operations.mjs`. Toolchain and temporary PostgreSQL state still require inspection; no hosted connections authorized.
+- Next required command: inspect recovered toolchain and loopback cluster, hash-check the verification copy against every current tracked and scoped untracked source file, then reproduce the worker readiness failure with sanitized process logs.
+- Remaining blockers: hosted B-002/B-003 and existing delivery/MFA/release gates remain; no new external blocker established.
+
+## 2026-12-10 · F05.4 recovery and migration integrity checkpoint
+
+- Recovered branch `f04/workspace-shell` at `537984f2aeb0a3c95ef6e0651f1907f34df139c0`, with 20 modified tracked files and four untracked source files. Preserved the interrupted implementation; no reset, restore or clean performed.
+- All 15 pre-F05.4 SQL migration checksums match that commit after the migrator's CRLF normalization. Both new migrations remain under review and unverified in this session.
+- Recovered Node.js 24.23.0 and PostgreSQL 17.12 from existing cached archives in `%TEMP%/marketing-f054-resume-tools`. pnpm 11.7.0 is available through its existing `pnpm.mjs` entry point. No application environment files were loaded.
+- The recovered `%TEMP%/marketing-f053-recheck` dependency tree passed incremental install but failed compilation with missing Express type members. Created `%TEMP%/marketing-f054-resume-verify`, copied and hash-checked all 157 tracked/scoped new files, and completed a clean offline frozen install (270 cached packages, zero downloads). This repeats resolved B-006; no dependency or lockfile changes.
+- Initialized fresh disposable loopback primary/physical standby under `%TEMP%/marketing-f054-resume-pg`, ports 55473/55474. Direct hidden PostgreSQL processes avoid the known Windows launcher issue B-005. Standby created by copying the stopped fresh primary because the cached bundle lacks `pg_basebackup`.
+- Added bounded, field-filtered process diagnostics to the process test helper to investigate the previous worker readiness timeout. Corrected the concurrency fixture to count only running jobs. Neither change is verified yet.
+- Next action: finish the clean build, confirm standby streaming, run the PostgreSQL suite with `TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:55473/postgres` and replica on 55474, diagnose readiness using sanitized diagnostics, then finish coverage and all six required checks. F05.4 remains open; no hosted connections, push, deployment or F06 work.
+
+### F05.4 diagnostic checkpoint
+
+- Clean build and initial lint passed. The physical standby confirmed streaming WAL. First PostgreSQL run: 23 passed, 5 failed (including parent entries), zero skips. Failures were an outbox worker startup timeout, one unexpected ingress response, and the recovered shard-failure readiness timeout.
+- Diagnosed the repeated readiness failure: the proxy callback read a mutable URL after its port was changed to the proxy's port, recursively connecting to itself. Fixed the fixture by retaining the upstream port. No production worker readiness relaxation.
+- Second PostgreSQL run: 26 passed, 3 failed (one scenario and its parents), zero skips. Outbox startup and shared ingress passed. Added operational grants/retention checks passed, including 500-row cleanup bounds, live sessions/proofs/jobs and active replay audit preservation. The remaining failure was producer pool admission in the healthy-shard backlog fixture: it used the harness's single-connection router for two concurrent producers. Sized that fixture's router to three and its API pools to five; the separate two-connection saturation test remains unchanged.
+- Added refused and stalled PostgreSQL startup scenarios, running-only concurrency sampling and failure-safe sampler cleanup. Added an HTTP regression for concurrent readiness probe sharing. These latest changes await verification.
+- Next action: synchronize updated files into `%TEMP%/marketing-f054-resume-verify`, rerun PostgreSQL, complete final lint/typecheck/test/build/smoke, finish decision/task/blocker records and review/commit the tested diff locally.
+
+### F05.4 operational scenarios verified; revocation race follow-up
+
+- Third PostgreSQL run: 27 passed, 2 failed (webhook regression and parent), zero skips. All seven F05.4 operational scenarios passed. Refused connections, stalled startup, schema mismatch and recovery preserved healthy-shard progress; 16 jobs completed with observed maximum running concurrency of two. Shared two-process ingress admitted exactly 60 of 80 requests. Both 3,000-row query-plan checks used their due indexes.
+- The webhook revocation case observed two attempts instead of one. A binding can be revoked between the heartbeat's control check and the store's fresh renewal check. Renewal correctly denies, but the runner classifies that loss as retryable. Retry settlement previously did not reauthorize, allowing an unnecessary second claim before permanent denial.
+- Updated the store to reauthorize non-permanent settlement, converting a revoked retry to `permission_revoked` at that durable boundary. Added a direct regression for retry settlement after revocation, preserving one attempt. This code change remains unverified until the final suite.
+- Documentation now describes the operational guarantees, 10/7 migration requirements, finite revocation race, replay/retention, connection budgets and hosted release gates. D-015 records the durable design. Next action: run the full suite on the synchronized verification copy, then record actual outcomes and commit locally if all required checks pass.
+
+### F05.4 final suite in progress
+
+Final source synchronized and hash-checked against `%TEMP%/marketing-f054-resume-verify`. `pnpm lint` and `pnpm typecheck` passed after the settlement change. The sequential verification runner is executing `pnpm test`, then `pnpm test:postgres`, `pnpm build` and `pnpm test:smoke`, stopping on any failure. Logs are `%TEMP%/marketing-f054-resume-tools/final-*.log`. PostgreSQL remains disposable loopback only (55473 primary, 55474 streaming standby). Next action on interruption: inspect those log endings and process state, preserve passed evidence and fix any failure before proceeding to the local commit. Task status remains open until all commands complete successfully.
+
+The runner stopped at `pnpm test`: 25 unit tests passed, HTTP reported 18 passes and one process startup failure, zero skips. The onboarding test process reported `FATAL ERROR: Committing semi space failed. Allocation failed - JavaScript heap out of memory`; no assertion result was produced in that process. [B-008](BLOCKERS.md#b-008--f054-concurrent-node-test-process-allocation-failure) records the exact observed limitation. Next action: rerun the full unchanged `pnpm test` with `NODE_OPTIONS=--max-semi-space-size=4`, then continue PostgreSQL/build/smoke. Preserve lint/typecheck passes and the failed test log.
+
+The full `pnpm test` rerun passed all 25 unit and 19 HTTP integration tests with zero failures/skips using the smaller young-generation heap. No test or package script was changed to resolve the allocation failure. B-008 is resolved; ordinary Node settings resumed for the remaining commands. Log: `%TEMP%/marketing-f054-resume-tools/verified-test.log`. Lint/typecheck remain passed. Next action: complete `verified-test-postgres.log`, `verified-build.log` and `verified-test-smoke.log`, verify copy and migration integrity, update final handoff and commit locally.
+
+`pnpm test:postgres` passed all 29 entries with zero failures/skips after the retry-settlement fix. Both new migrations passed fresh initialization, upgrades from control 9 / tenant 6 and repeat apply. The full F02–F05 regression suite and all seven operational scenarios passed, including retry settlement after revocation. Shared ingress: 60 admitted/20 rejected of 80 requests across two API processes. Pool saturation: 30 of 32 rejected with a two-connection cap, followed by terminated-connection recovery. Healthy-shard backlog: 16 jobs in 1,367 ms, observed maximum running two. Synthetic 3,000-row plans used `jobs_claim_order` (0.155 ms execution) and `outbox_due` (0.107 ms). These are local bounded measurements, not production capacity estimates. Log: `%TEMP%/marketing-f054-resume-tools/verified-test-postgres.log`. Build and smoke remain pending; next action is finish those commands, stop the disposable clusters, finalize handoff and commit.
+
+## 2026-12-10 · F05.4 final local verification
+
+Completed the recovered implementation on `f04/workspace-shell`, starting from `537984f2aeb0a3c95ef6e0651f1907f34df139c0`. Preserved the interrupted changes, fixed the recursive test proxy and producer sizing, added bounded process diagnostics, retention/privilege/readiness regressions and closed the retry-settlement revocation race. F05 and F05.4 are complete for the local infrastructure scope; F06 was not started.
+
+Changed files cover API ingress/readiness/telemetry in `apps/api/src/{app,index,webhooks}.ts`; worker shard lanes, cooldown and maintenance in `apps/worker/src/runner.ts` and its environment template; configuration and database authorization, routing, pools and schema gates in `packages/config/src/index.ts` and `packages/db/src/{auth,connection,directory,job-worker,pool-cache,router,schema-version,webhooks}.ts`; both operational SQL migrations; unit/HTTP/PostgreSQL regression fixtures; the architecture, security, migration, worker, outbox, webhook and new F05 operations runbooks; and task, blocker, decision and checkpoint records. Dependency manifests and lockfile are unchanged. [D-015](DECISIONS.md#d-015--bound-distributed-admission-and-authorization-without-cross-database-transactions)
+
+| Command/check | Actual final result |
+| --- | --- |
+| Toolchain/install | Node.js 24.23.0, pnpm 11.7.0; clean offline frozen install reused 270 cached packages with zero downloads. |
+| `pnpm lint` | Passed, zero warnings. |
+| `pnpm typecheck` | Passed all workspaces after the settlement change. |
+| `pnpm test` | Passed 25 unit and 19 HTTP integration tests, zero failures/skips. Only this command used `NODE_OPTIONS=--max-semi-space-size=4` after the documented allocation failure; no tests disabled. |
+| `pnpm test:postgres` | Passed all 29 entries, zero failures/skips, on fresh disposable loopback PostgreSQL 17.12 with two tenant databases and a physical streaming standby. Includes all seven F05.4 operational scenarios and F02–F05 regressions. |
+| `pnpm build` | Passed all workspaces, including optimized Next.js production build, with ordinary Node settings. |
+| `pnpm test:smoke` | Passed one production smoke test, zero failures/skips, with ordinary Node settings. |
+| Migration integrity | All 15 earlier SHA-256 checksums match the starting commit using migrator CRLF normalization. Fresh apply, 9/6 to 10/7 upgrade and repeat apply passed. |
+| Cleanup | Disposable standby and primary both stopped cleanly through `pg_ctl stop -m fast -w`. No hosted database connections. |
+
+New normalized migration SHA-256 values:
+
+- Control `0010_operational_security.sql`: `31ede7ead3df3cd8ae7d71ffb195bee2fd884b82188d588db3610d66f4064383`.
+- Tenant `0007_operational_security.sql`: `68aaa2c7bc5785cac3e2b9637f3d8a01fa0afd8a6f97867bbe9fb0c7af3ef2d1`.
+
+Verification ran in `%TEMP%/marketing-f054-resume-verify`, using an exact source copy excluding application environment files. Final successful logs are `final-lint.log`, `final-typecheck.log`, `verified-test.log`, `verified-test-postgres.log`, `verified-build.log` and `verified-test-smoke.log` under `%TEMP%/marketing-f054-resume-tools`. Earlier failed attempts and diagnoses remain recorded above. Source/code/migration hashes were checked against the verification copy; subsequent edits are handoff documentation only.
+
+No local F05.4 blocker remains. B-006 recurrence and [B-008](BLOCKERS.md#b-008--f054-concurrent-node-test-process-allocation-failure) are resolved. Hosted fixtures/reader access [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification), hosted recovery [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness), delivery, MFA, Linux deployment termination, clock drift and hosted monitoring/load/release evidence remain separate gates. The cross-database authorization race is bounded by the documented deadline, not eliminated. Only synthetic handlers without external side effects are enabled.
+
+Next action: review staged paths and diff, commit the verified F05.4 implementation with these handoff files locally, then give the reviewer the resulting commit ID on `f04/workspace-shell`. Maintainer review is the next task; do not deploy, push, merge or start F06 without separate direction.

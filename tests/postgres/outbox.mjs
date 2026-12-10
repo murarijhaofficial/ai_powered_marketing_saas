@@ -20,12 +20,31 @@ const systemRoot = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot
 
 export function launch(t, args, env, ipc = false) {
   const child = spawn(process.execPath, args, {
-    env: { ...systemRoot, ...env }, stdio: ["ignore", "ignore", "ignore", ...(ipc ? ["ipc"] : [])],
+    env: { ...systemRoot, ...env }, stdio: ["ignore", "pipe", "pipe", ...(ipc ? ["ipc"] : [])],
   });
+  const diagnostics = [];
+  for (const stream of [child.stdout, child.stderr]) {
+    let pending = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk) => {
+      pending = (pending + chunk).slice(-16_384);
+      const lines = pending.split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          // Keep bounded, structured operational fields; never echo raw process errors.
+          diagnostics.push(Object.fromEntries(["service", "event", "category", "status", "retryMs"]
+            .filter((key) => Object.hasOwn(record, key)).map((key) => [key, record[key]])));
+          if (diagnostics.length > 40) diagnostics.shift();
+        } catch { /* Non-JSON output may contain sensitive driver details. */ }
+      }
+    });
+  }
   const closed = once(child, "close");
   const kill = async () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await closed; };
   t.after(kill);
-  return { child, kill };
+  return { child, kill, diagnostics: () => diagnostics };
 }
 
 async function killAtBoundary(t, url, shard, event, boundary) {
@@ -36,6 +55,7 @@ async function killAtBoundary(t, url, shard, event, boundary) {
     const client = new Client({ connectionString: process.env.FIXTURE_URL });
     await client.connect();
     await client.query("begin");
+    await client.query("select set_config('app.authorization_expires_at', (transaction_timestamp() + interval '2 seconds')::text, true)");
     const event = (await client.query("select * from tenant_outbox.due(25) where id = $1", [process.env.FIXTURE_EVENT])).rows[0];
     if (!event) process.exit(2);
     if (process.env.FIXTURE_BOUNDARY !== "before_enqueue") {
@@ -69,7 +89,8 @@ export async function startWorker(t, env, id) {
     ...env, WORKER_ID: id, WORKER_HEALTH_PORT: String(port), WORKER_POLL_MS: "50",
     WORKER_BACKOFF_BASE_MS: "100", WORKER_BACKOFF_CAP_MS: "100",
   });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/health/ready`).catch(() => null))?.ok);
+  try { await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/health/ready`).catch(() => null))?.ok); }
+  catch (cause) { t.diagnostic(JSON.stringify(worker.diagnostics())); throw cause; }
   return worker;
 }
 

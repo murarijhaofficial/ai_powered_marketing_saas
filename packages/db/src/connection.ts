@@ -20,6 +20,7 @@ function driverOptions(endpoint: DatabaseEndpoint, tuning: PoolSettings): Client
     enableChannelBinding: endpoint.enableChannelBinding,
     connectionTimeoutMillis: tuning.DB_CONNECT_TIMEOUT_MS,
     query_timeout: tuning.DB_STATEMENT_TIMEOUT_MS + 1_000,
+    statement_timeout: tuning.DB_STATEMENT_TIMEOUT_MS,
   };
 }
 
@@ -34,6 +35,8 @@ function createConnection(endpoint: DatabaseEndpoint, tuning: PoolSettings, kind
   let pool: Pool | undefined;
   let closing: Promise<void> | undefined;
   let pendingCheck: Promise<boolean> | undefined;
+  let lastSaturationLog = -Infinity;
+  let rejected = 0;
   const getPool = () => {
     if (closing) throw failure("unavailable");
     if (!pool) {
@@ -52,7 +55,15 @@ function createConnection(endpoint: DatabaseEndpoint, tuning: PoolSettings, kind
   async function transaction<T>(readOnly: boolean, run: (db: DatabaseSession) => Promise<T>): Promise<T> {
     if (kind === "replica" && !readOnly) throw failure("read_only");
     const activePool = getPool();
-    if (activePool.waitingCount >= tuning.DB_POOL_MAX) throw failure("unavailable");
+    if (activePool.waitingCount >= tuning.DB_POOL_MAX) {
+      rejected++;
+      if (performance.now() - lastSaturationLog >= 1000) {
+        lastSaturationLog = performance.now();
+        console.error(JSON.stringify({ event: "database_pool_saturated", kind, total: activePool.totalCount,
+          idle: activePool.idleCount, waiting: activePool.waitingCount, rejected }));
+      }
+      throw failure("unavailable");
+    }
     const client = await activePool.connect();
     let discard = false;
     let began = false;
@@ -64,6 +75,7 @@ function createConnection(endpoint: DatabaseEndpoint, tuning: PoolSettings, kind
       if (readOnly && kind === "primary") await client.query("SET TRANSACTION READ ONLY");
       const db = drizzle(client);
       await db.execute(sql`select set_config('statement_timeout', ${String(tuning.DB_STATEMENT_TIMEOUT_MS)}, true),
+        set_config('lock_timeout', ${String(tuning.DB_STATEMENT_TIMEOUT_MS)}, true),
         set_config('idle_in_transaction_session_timeout', ${String(tuning.DB_STATEMENT_TIMEOUT_MS * 2)}, true),
         set_config('search_path', 'pg_catalog', true)`);
       const result = await run(db);
@@ -88,6 +100,7 @@ function createConnection(endpoint: DatabaseEndpoint, tuning: PoolSettings, kind
 
   return {
     transaction,
+    stats: () => ({ total: pool?.totalCount ?? 0, idle: pool?.idleCount ?? 0, waiting: pool?.waitingCount ?? 0, rejected }),
     async replicaHealthy(maxReplayAgeMs: number | undefined) {
       const activePool = getPool();
       if (activePool.waitingCount >= tuning.DB_POOL_MAX) return false;
@@ -130,6 +143,6 @@ export function createReplicaConnection(endpoint: DatabaseEndpoint, tuning: Pool
 }
 
 export function createDatabase(endpoint: DatabaseEndpoint, tuning?: PoolSettings) {
-  const { check, close } = createPrimaryConnection(endpoint, tuning);
-  return { check, close };
+  const connection = createPrimaryConnection(endpoint, tuning);
+  return { check: connection.check, close: connection.close, poolMetrics: () => ({ primary: connection.stats() }) };
 }

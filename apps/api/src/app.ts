@@ -29,8 +29,10 @@ export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOpti
     response.json({ service: "api", status: "ok" } satisfies HealthResponse);
   });
 
+  let readiness: Promise<boolean> | undefined;
   app.get("/health/ready", async (_request, response) => {
-    const ready = await checkDatabase().catch(() => false);
+    readiness ??= Promise.resolve().then(checkDatabase).catch(() => false).finally(() => { readiness = undefined; });
+    const ready = await readiness;
     response.status(ready ? 200 : 503)
       .json({ service: "api", status: ready ? "ready" : "unavailable" } satisfies HealthResponse);
   });

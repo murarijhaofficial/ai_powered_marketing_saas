@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { createApp } from "../../apps/api/dist/app.js";
 import { listen } from "../http.mjs";
@@ -50,4 +51,22 @@ test("missing API routes return a correlated JSON error", async (t) => {
       requestId: response.headers.get("x-request-id"),
     },
   });
+});
+
+test("concurrent readiness requests share one probe and the next request checks again", { timeout: 5_000 }, async (t) => {
+  let calls = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  const base = await listen(t, createServer(createApp(async () => { calls++; await gate; return true; })));
+  const requests = Array.from({ length: 8 }, () => fetch(base + "/health/ready"));
+  while (!calls) await delay(5);
+  await delay(50);
+  assert.equal(calls, 1);
+  release();
+  const responses = await Promise.all(requests);
+  assert.ok(responses.every(({ status }) => status === 200));
+  await Promise.all(responses.map((response) => response.arrayBuffer()));
+  assert.equal((await fetch(base + "/health/ready")).status, 200);
+  assert.equal(calls, 2);
 });

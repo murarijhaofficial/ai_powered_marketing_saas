@@ -2,7 +2,7 @@
 
 Keep one entry per blocker. Use a stable ID and a status of Open or Resolved. Record the sanitized error exactly as observed. If a preflight stopped before an operation ran, record the observed preflight result. Keep resolved entries with their verification evidence.
 
-F05.3 uses the verified local toolchain and disposable PostgreSQL procedure. Its recovery is recorded in B-006 and B-007. Hosted fixture, reader and recovery verification under B-002 and B-003, hosted email delivery, and production release readiness remain open.
+F05.4 uses the recovered pinned toolchain and fresh disposable loopback PostgreSQL procedure. Recovery follows B-005, B-006 and B-007. Hosted fixture, reader and recovery verification under B-002 and B-003, hosted email delivery, and production release readiness remain open. No hosted connection is needed for F05.4 local verification.
 
 ## B-001 · Neon development migrators lack CREATE
 
@@ -59,6 +59,8 @@ GRANT CREATE ON DATABASE marketing_shard_01 TO shard_migrator;
 | Verification | Node 24.23.0 and pnpm 11.7.0 ran `install --offline --frozen-lockfile` against a clean temporary tree. pnpm confirmed cached policy verification and reused all 270 packages without downloading. |
 | Status | Resolved on 2026-12-06. |
 
+F05.4 recurrence on 2026-12-10: the recovered modules tree passed incremental install but compilation reported `TS2339: Property 'body' does not exist on type 'Request<...>'` and widespread missing Express types. A fresh temporary verification tree completed an offline frozen install using pnpm 11.7.0 and all 270 cached packages with zero downloads; its build passed. Source files were copied explicitly and hash-checked. The existing tree was preserved. B-006 remains resolved.
+
 ## B-007 · F05.3 interrupted PostgreSQL cluster
 
 | Field | Detail |
@@ -95,3 +97,15 @@ GRANT CREATE ON DATABASE marketing_shard_01 TO shard_migrator;
 | Security considerations | Preserve role separation and FORCE RLS. Keep recovery credentials outside Git and logs. Use approved isolated resources and obtain separate authorization for spending or hosted changes. |
 | Verification steps | Verify the recovery point, ledgers, shard identities, isolation, and representative read and write paths. Record measured data loss and elapsed time in the [disaster recovery runbook](docs/DISASTER-RECOVERY.md). |
 | Status | Open. |
+
+## B-008 · F05.4 concurrent Node test process allocation failure
+
+| Field | Detail |
+| --- | --- |
+| Current task | F05.4 final local verification |
+| Exact observed failure | `FATAL ERROR: Committing semi space failed. Allocation failed - JavaScript heap out of memory` in the onboarding HTTP test process. Unit tests passed 25/25; HTTP reported 18 passed and one test-file process failure, zero skips. |
+| Cause | Node failed to commit young-generation heap memory while the HTTP test files ran concurrently. The log showed about 114 MB of heap capacity in the failed process; the precise Windows allocation constraint is not established. No application assertion failed in that process. |
+| Required action | None remaining. The complete test command was rerun with `NODE_OPTIONS=--max-semi-space-size=4` to reduce concurrent young-generation memory demand, preserving all tests and package scripts. No external service or credential was needed. |
+| Security constraints | Keep the pinned Node/pnpm versions and frozen dependency tree; do not skip tests, change assertions or load application environment files. |
+| Verification | Complete unchanged `pnpm test` passed 25 unit and 19 HTTP integration tests with `NODE_OPTIONS=--max-semi-space-size=4`, zero failures and zero skips. The adjustment was limited to that command; normal Node settings resumed for PostgreSQL/build/smoke. |
+| Status | Resolved on 2026-12-10. |

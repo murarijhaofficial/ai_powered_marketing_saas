@@ -36,6 +36,12 @@ export function createPoolCache(capacity: number) {
   }
 
   return {
+    stats() {
+      const entries = [...pools.values()];
+      return { pools: entries.length, users: entries.reduce((total, entry) => total + entry.users, 0),
+        connections: entries.reduce((total, entry) => total + entry.connection.stats().total, 0),
+        waiting: entries.reduce((total, entry) => total + entry.connection.stats().waiting, 0) };
+    },
     async use<T>(key: string, create: () => DatabaseConnection, run: (connection: DatabaseConnection) => Promise<T>) {
       const lease = await acquire(key, create);
       try {

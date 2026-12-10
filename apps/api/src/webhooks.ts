@@ -15,12 +15,13 @@ export type WebhookOptions = {
   receive: (event: VerifiedWebhook, correlation: string, signal: AbortSignal) => Promise<WebhookDisposition>;
   observe?: Observe;
   timeoutMs?: number;
+  takeRate?: (provider: string, source: string) => Promise<{ allowed: boolean; retryAfter: number }>;
 };
 
 const raw = express.raw({ type: () => true, limit: "4kb", inflate: false });
 const jsonContentType = /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i;
 
-export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5_000 }: WebhookOptions): Router {
+export function createWebhookRouter({ providers, receive, observe, takeRate, timeoutMs = 5_000 }: WebhookOptions): Router {
   const router = express.Router({ caseSensitive: true, strict: true });
   const registered = new Map(providers.map((adapter) => [adapter.id, adapter]));
   if (registered.size !== providers.length || providers.some(({ id }) => !/^[a-z][a-z0-9_-]{0,31}$/.test(id))) {
@@ -29,16 +30,19 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
   const buckets = new Map<string, number>();
   let window = -1;
   let inFlight = 0;
+  let total = 0;
   function take(source: string) {
     const minute = Math.floor(performance.now() / 60_000);
     if (minute !== window) {
       buckets.clear();
       window = minute;
+      total = 0;
     }
     const count = buckets.get(source);
     if (count === undefined && buckets.size >= 4096) return false;
-    if ((count ?? 0) >= 60) return false;
+    if ((count ?? 0) >= 60 || total >= 1200) return false;
     buckets.set(source, (count ?? 0) + 1);
+    total++;
     return true;
   }
 
@@ -51,6 +55,7 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
         durationMs: Math.round(performance.now() - start) });
     }
     function reply(status: number, code: string, outcome: Outcome) {
+      if (response.headersSent || response.destroyed) return;
       record(outcome);
       if (!request.complete) response.set("Connection", "close");
       response.status(status).json({ error: { code, requestId: correlation } });
@@ -62,11 +67,13 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
       response.set("Allow", provider.challenge ? "POST, GET" : "POST");
       return void reply(405, "METHOD_NOT_ALLOWED", "rejected");
     }
-    if (inFlight >= 32 || !take(provider.id + ":" + rateLimitAddress(request))) {
-      response.set("Retry-After", "60");
+    const source = rateLimitAddress(request);
+    if (inFlight >= 32 || !take(provider.id + ":" + source)) {
+      response.set("Retry-After", String(inFlight >= 32 ? 1 : Math.max(1, Math.ceil((60_000 - performance.now() % 60_000) / 1000))));
       return void reply(429, "RATE_LIMITED", "rate_limited");
     }
     const headers = { timestamp: request.get("X-Webhook-Timestamp"), signature: request.get("X-Webhook-Signature") };
+    let challenge: string | undefined;
     if (request.method === "GET" && provider.challenge) {
       const queryStart = request.url.indexOf("?");
       const query = queryStart < 0 ? "" : request.url.slice(queryStart + 1);
@@ -74,17 +81,14 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
         return void reply(400, "INVALID_REQUEST", "rejected");
       }
       const params = new URLSearchParams(query);
-      const challenge = params.get("challenge");
-      if (params.size !== 1 || !challenge || !provider.challenge(challenge, headers)) {
+      const value = params.get("challenge");
+      if (params.size !== 1 || !value || !provider.challenge(value, headers)) {
         return void reply(401, "VERIFICATION_FAILED", "signature_failed");
       }
-      record("verified");
-      record("challenge");
-      response.type("text/plain").send(challenge);
-      return;
+      challenge = value;
     }
-    if (request.url.includes("?")) return void reply(400, "INVALID_REQUEST", "rejected");
-    if (!jsonContentType.test(request.get("Content-Type") ?? "")) {
+    if (!challenge && request.url.includes("?")) return void reply(400, "INVALID_REQUEST", "rejected");
+    if (!challenge && !jsonContentType.test(request.get("Content-Type") ?? "")) {
       return void reply(415, "UNSUPPORTED_MEDIA_TYPE", "rejected");
     }
     if (Number(request.get("content-length")) > 4096) {
@@ -92,7 +96,7 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
     }
 
     const controller = new AbortController();
-    let reading = true;
+    let reading = !challenge;
     inFlight++;
     const timeout = setTimeout(() => {
       controller.abort();
@@ -104,7 +108,7 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
       clearTimeout(timeout);
       controller.abort();
     });
-    raw(request, response, (bodyError?: unknown) => {
+    const processBody = (bodyError?: unknown) => {
       reading = false;
       void (async () => {
         try {
@@ -116,11 +120,23 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
             return reply(400, "INVALID_REQUEST", "rejected");
           }
           const body: unknown = request.body;
-          if (!Buffer.isBuffer(body) || !provider.verify(body, headers)) {
+          if (!challenge && (!Buffer.isBuffer(body) || !provider.verify(body, headers))) {
             return reply(401, "VERIFICATION_FAILED", "signature_failed");
           }
           record("verified");
-          const event = provider.parse(body);
+          // Invalid signatures never reach shared storage. A limiter outage fails closed.
+          const rate = await takeRate?.(provider.id, source);
+          if (controller.signal.aborted) return;
+          if (rate && !rate.allowed) {
+            response.set("Retry-After", String(rate.retryAfter));
+            return reply(429, "RATE_LIMITED", "rate_limited");
+          }
+          if (challenge) {
+            record("challenge");
+            response.type("text/plain").send(challenge);
+            return;
+          }
+          const event = provider.parse(body as Buffer);
           if (!event || event.provider !== provider.id) return reply(400, "INVALID_EVENT", "rejected");
           const result = await receive(event, correlation, controller.signal);
           if (controller.signal.aborted) return;
@@ -137,7 +153,9 @@ export function createWebhookRouter({ providers, receive, observe, timeoutMs = 5
           clearTimeout(timeout);
         }
       })().catch(next);
-    });
+    };
+    if (challenge) processBody();
+    else raw(request, response, processBody);
   };
   router.all("/:provider", ingress);
   router.use((_request, response) => {

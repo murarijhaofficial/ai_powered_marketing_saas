@@ -78,7 +78,7 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
     }).catch((cause: unknown) => { throw databaseError(cause); });
   }
 
-  function onShard<T>(shard: JobShard, run: (db: DatabaseSession) => Promise<T>) {
+  function onShard<T>(shard: JobShard, run: (db: DatabaseSession) => Promise<T>, expiresAt?: string) {
     const endpoint = endpoints.get(shard.reference);
     if (!endpoint || allowed.get(shard.id) !== shard.reference) return Promise.reject(failure("configuration"));
     return cache.use(shard.reference, () => createPrimaryConnection(endpoint, tuning), (connection) =>
@@ -87,6 +87,7 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
         const { rows: [identity] } = await db.execute<{ matches: boolean }>(
           sql`select tenant_jobs.identity_matches(${shard.id}::uuid) as matches`);
         if (!identity?.matches) throw failure("stale_route");
+        if (expiresAt) await db.execute(sql`select set_config('app.authorization_expires_at', ${expiresAt}, true)`);
         return run(db);
       })).catch((cause: unknown) => { throw databaseError(cause); });
   }
@@ -97,31 +98,40 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
     return row.value;
   }
 
+  async function decision(shard: JobShard, scope: JobScope & { type?: string; version?: number; payload?: unknown }) {
+    const args = sql`${scope.actorId}::uuid, ${scope.organizationId}::uuid, ${scope.workspaceId}::uuid,
+      ${shard.id}::uuid, ${scope.routingVersion}::integer, ${shard.reference}`;
+    let query = sql`job_directory.authorize(${args})`;
+    if (scope.type === webhookReceived || scope.type === webhookJobType) {
+      const work = parseWebhookWork(scope.version ?? 0, scope.payload);
+      if (!work) return { access: "denied" as const, expiresAt: undefined };
+      query = sql`webhook_directory.authorize(${work.bindingId}::uuid, ${args})`;
+    }
+    return control(async (db) => (await db.execute<{ access: Authorization; expiresAt: string }>(sql`
+      select ${query} as access, (transaction_timestamp() + interval '2 seconds')::text as "expiresAt"`)).rows[0]!);
+  }
+
   return {
+    poolMetrics: () => ({ control: directory.stats(), shards: cache.stats() }),
+    maintainControl: () => control(async (db) => (await db.execute(sql`select * from job_directory.maintain()`)).rows[0]),
     async refreshShards() {
       const shards = await control(async (db) => (await db.execute<JobShard>(sql`select * from job_directory.shards()`)).rows);
       const assigned = shards.filter(({ reference }) => endpoints.has(reference));
       allowed = new Map(assigned.map(({ id, reference }) => [id, reference]));
       return assigned;
     },
-    authorize: (shard: JobShard, scope: JobScope & { type?: string; version?: number; payload?: unknown }) => {
-      const args = sql`${scope.actorId}::uuid, ${scope.organizationId}::uuid, ${scope.workspaceId}::uuid,
-        ${shard.id}::uuid, ${scope.routingVersion}::integer, ${shard.reference}`;
-      if (scope.type === webhookReceived || scope.type === webhookJobType) {
-        const work = parseWebhookWork(scope.version ?? 0, scope.payload);
-        if (!work) return Promise.resolve<Authorization>("denied");
-        return control((db) => value<Authorization>(db,
-          sql`select webhook_directory.authorize(${work.bindingId}::uuid, ${args}) as value`));
-      }
-      return control((db) => value<Authorization>(db, sql`select job_directory.authorize(${args}) as value`));
-    },
+    authorize: async (shard: JobShard, scope: JobScope & { type?: string; version?: number; payload?: unknown }) =>
+      (await decision(shard, scope)).access,
     outbox: {
       due: (shard: JobShard, batch: number) => onShard(shard, async (db) =>
         (await db.execute<PendingEvent>(sql`select * from tenant_outbox.due(${batch}::integer)`)).rows),
-      resolve: (shard: JobShard, event: PendingEvent, decision: EventDecision, base: number, cap: number) =>
-        onShard(shard, async (db) => (await db.execute<EventResolution>(sql`
+      resolve: async (shard: JobShard, event: PendingEvent, resolution: EventDecision, base: number, cap: number) => {
+        const fresh = resolution === "dispatch" ? await decision(shard, event) : undefined;
+        if (fresh && fresh.access !== "allowed") resolution = fresh.access;
+        return onShard(shard, async (db) => (await db.execute<EventResolution>(sql`
           select * from tenant_outbox.resolve(${event.id}::uuid, ${event.revision}::integer, ${shard.id}::uuid,
-            ${decision}, ${base}::integer, ${cap}::integer)`)).rows[0]),
+            ${resolution}, ${base}::integer, ${cap}::integer)`)).rows[0], fresh?.expiresAt);
+      },
       metrics: (shard: JobShard) => onShard(shard, async (db) =>
         (await db.execute<{
           pending: string; oldest_pending_ms: number; dispatchable: string; dead_lettered: string; duplicates: string;
@@ -139,13 +149,23 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
     claim: (shard: JobShard, worker: string, lease: number, timeout: number) =>
       onShard(shard, (db) => value<ClaimedJob | null>(db,
         sql`select tenant_jobs.claim(${worker}, ${lease}::integer, ${timeout}::integer) as value`)),
-    renew: (shard: JobShard, job: ClaimedJob, worker: string, lease: number) =>
-      onShard(shard, (db) => value<boolean>(db,
-        sql`select tenant_jobs.renew(${job.id}::uuid, ${job.leaseToken}::uuid, ${worker}, ${lease}::integer) as value`)),
-    finish: (shard: JobShard, job: ClaimedJob, worker: string, result: JobResult, base: number, cap: number) =>
-      onShard(shard, (db) => value<SettledJobStatus | null>(db, sql`
+    renew: async (shard: JobShard, job: ClaimedJob, worker: string, lease: number) => {
+      const fresh = await decision(shard, job);
+      if (fresh.access !== "allowed") return false;
+      return onShard(shard, (db) => value<boolean>(db,
+        sql`select tenant_jobs.renew(${job.id}::uuid, ${job.leaseToken}::uuid, ${worker}, ${lease}::integer) as value`), fresh.expiresAt);
+    },
+    finish: async (shard: JobShard, job: ClaimedJob, worker: string, result: JobResult, base: number, cap: number) => {
+      // A renewal can observe revocation after the runner's heartbeat check and
+      // return false. Recheck retry settlement too, so that race cannot requeue
+      // work for an actor that is already denied at this durable boundary.
+      const fresh = result.outcome !== "permanent" ? await decision(shard, job) : undefined;
+      if (fresh?.access === "denied") result = { outcome: "permanent", reason: "permission_revoked" };
+      if (fresh?.access === "unavailable") result = { outcome: "retry", reason: "route_unavailable" };
+      return onShard(shard, (db) => value<SettledJobStatus | null>(db, sql`
         select tenant_jobs.finish(${job.id}::uuid, ${job.leaseToken}::uuid, ${worker}, ${result.outcome},
-          ${"reason" in result ? result.reason : null}, ${base}::integer, ${cap}::integer) as value`)),
+          ${"reason" in result ? result.reason : null}, ${base}::integer, ${cap}::integer) as value`), fresh?.expiresAt);
+    },
     recover: (shard: JobShard, base: number, cap: number) =>
       onShard(shard, async (db) => (await db.execute<{ status: SettledJobStatus; total: number }>(
         sql`select * from tenant_jobs.recover(${base}::integer, ${cap}::integer)`)).rows),

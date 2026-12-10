@@ -10,6 +10,7 @@ export interface ShardRoute {
   lifecycle: "provisioning" | "active" | "draining" | "retired";
   primary_ref: string;
   replica_ref: string | null;
+  authorization_expires_at: string;
 }
 
 type Access = { workspaceId: string; writable: boolean } & ({ actorId: string } | { sessionDigest: string });
@@ -31,7 +32,8 @@ export function createShardDirectory(connection: DatabaseConnection) {
       actorId = result.actor_id;
     }
     const result = await db.execute<ShardRoute & Record<string, unknown>>(sql`
-      select a.shard_id, a.routing_version, a.status, s.lifecycle, s.primary_ref, s.replica_ref
+      select a.shard_id, a.routing_version, a.status, s.lifecycle, s.primary_ref, s.replica_ref,
+        (transaction_timestamp() + interval '2 seconds')::text as authorization_expires_at
       from control.organization_shards a join control.shards s on s.id = a.shard_id
       where a.organization_id = ${organizationId}::uuid`);
     const route = result.rows[0];

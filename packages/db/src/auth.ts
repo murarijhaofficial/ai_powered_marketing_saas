@@ -91,5 +91,5 @@ export function createControlAuth(env: NodeJS.ProcessEnv) {
   verifyNeonEndpoint(endpoint, "control", "primary");
   const control = createPrimaryConnection(endpoint, readDatabaseTuning(env));
   const auth = createAuthStore(control);
-  return { auth, check: auth.check, close: control.close };
+  return { auth, check: auth.check, close: control.close, poolMetrics: () => ({ control: control.stats() }) };
 }

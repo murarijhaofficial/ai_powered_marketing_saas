@@ -116,3 +116,30 @@ test("source rate limiting buckets addresses and leaves a different source eligi
   const another = await send(base, secret, body, { headers: { "X-Forwarded-For": "2001:db8:2:4::1" } });
   assert.equal(another.status, 202);
 });
+
+test("shared admission receives only verified requests and uses the trusted source address", async (t) => {
+  for (const trusted of [false, true]) {
+    const sources = [];
+    const app = createApp(async () => true, undefined, undefined, undefined, {
+      providers: [syntheticWebhookAdapter(secret)], async receive() { return "accepted"; },
+      async takeRate(provider, source) { sources.push([provider, source]); return { allowed: false, retryAfter: 17 }; },
+    });
+    if (trusted) app.set("trust proxy", ["127.0.0.1"]);
+    const base = await listen(t, createServer(app));
+    const body = JSON.stringify(event());
+    const headers = { "X-Forwarded-For": "198.51.100.1, 2001:db8:2:3::5" };
+    assert.equal((await send(base, secret, body, { headers: { ...headers, "X-Webhook-Signature": "0".repeat(64) } })).status, 401);
+    assert.equal(sources.length, 0);
+    const response = await send(base, secret, body, { headers });
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), "17");
+    assert.deepEqual(sources, [["synthetic", trusted ? "2001:db8:2:3::/64" : "127.0.0.1"]]);
+  }
+  const base = await listen(t, createServer(createApp(async () => true, undefined, undefined, undefined, {
+    providers: [syntheticWebhookAdapter(secret)], async receive() { assert.fail("must fail closed"); },
+    async takeRate() { throw new Error("private database failure"); },
+  })));
+  const failure = await send(base, secret, JSON.stringify(event()));
+  assert.equal(failure.status, 503);
+  assert.doesNotMatch(await failure.text(), /private database failure/);
+});
