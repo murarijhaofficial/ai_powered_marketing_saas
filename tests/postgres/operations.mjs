@@ -331,12 +331,12 @@ export async function verifyOperations(t, { apiEnv, workerEnv, control, ownerA, 
     stalled = false;
     for (const socket of sockets) socket.destroy();
     await waitFor(async () => (await ready())?.status === 200, "startup recovery");
-    await ownerA.query("update tenant_meta.migration_history set version=8 where version=7");
+    await ownerA.query("update tenant_meta.migration_history set version=9 where version=8");
     try {
       await waitFor(async () => (await ready())?.status === 503, "schema mismatch readiness");
       const healthy = await enqueue();
       await waitFor(async () => (await jobRow(healthy)).status === "succeeded", "healthy shard during schema mismatch");
-    } finally { await ownerA.query("update tenant_meta.migration_history set version=7 where version=8"); }
+    } finally { await ownerA.query("update tenant_meta.migration_history set version=8 where version=9"); }
     await waitFor(async () => (await ready())?.status === 200, "schema recovery");
     await worker.kill();
   });

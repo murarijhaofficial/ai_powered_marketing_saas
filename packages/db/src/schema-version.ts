@@ -12,7 +12,7 @@ export const tenantProvisioningVersion = 3;
 export const outboxVersion = 5;
 export const webhookDirectoryVersion = 9;
 export const webhookReceiptVersion = 6;
-export const schemaVersion = { control: 10, tenant: 7 } as const;
+export const schemaVersion = { control: 11, tenant: 8 } as const;
 const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 
@@ -48,6 +48,14 @@ export async function requireRuntimeSchema(db: DatabaseSession, stream: Migratio
       from pg_class
       where oid in ('tenant.workspaces'::regclass, 'tenant.workspace_settings'::regclass)`);
     if (!policy.rows[0]?.enforced) throw failure("permission");
+    if (version >= 8) {
+      const connections = await db.execute<{ enforced: boolean }>(sql`
+        select coalesce((select relrowsecurity and relforcerowsecurity
+          and pg_get_userbyid(relowner) = case when current_user = ${legacy.runtime} then ${legacy.migrator} else ${restricted.migrator} end
+          and not pg_has_role(current_user, relowner, 'MEMBER')
+          from pg_class where oid = to_regclass('tenant.provider_connections')), false) as enforced`);
+      if (!connections.rows[0]?.enforced) throw failure("permission");
+    }
   }
   return version;
 }

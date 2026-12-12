@@ -221,7 +221,10 @@ export async function verifyOutbox(t, { workerEnv, ownerA, ownerB, scopeA, scope
     await ownerB.query("update tenant.organization_routes set enabled = true where organization_id = $1", [scopeB.organizationId]);
   }
   const failedAttempt = await row(retried.id);
-  assert.ok(failedAttempt.available_at - new Date() <= 100);
+  // Retry scheduling uses the database clock; compare on that same clock so
+  // host/Node clock precision or skew cannot invalidate the 100 ms ceiling.
+  assert.equal((await ownerB.query(`select available_at <= clock_timestamp() + interval '100 milliseconds' as bounded
+    from tenant_outbox.events where id=$1`, [retried.id])).rows[0].bounded, true);
   assert.ok(failedAttempt.available_at > failedAttempt.created_at);
   assert.equal(await resolve(beforeReplay), undefined);
   for (let attempt = 2; attempt <= 8; attempt++) {

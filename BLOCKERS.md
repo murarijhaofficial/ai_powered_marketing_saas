@@ -1,5 +1,20 @@
 # Infrastructure blockers
 
+## B-009 · F06.1-B interrupted temporary verification tools
+
+| Field | Detail |
+| --- | --- |
+| Current task | F06.1-B focused local verification |
+| Observed failure | Recorded Node/pnpm/PostgreSQL executable paths were absent. `pg_ctl status` reported `no server running`; the old cluster directory lacked required subdirectories including `pg_notify`. Pnpm's default pre-run repair aborted with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`. |
+| Cause | Temporary tool/cluster contents were incomplete after interruption; dependencies remained linked. Pnpm reported that the `enableGlobalVirtualStore` setting differed from the preserved workspace metadata. |
+| Required external action | None. Recovered exact cached archives after SHA-512 verification; used the preserved dependencies with process-local `pnpm_config_verify_deps_before_run=warn`. Initialized a separate disposable cluster and preserved the old one. |
+| Security constraints | No downloads, dependency reinstall, application environment files, hosted database, TLS/integrity changes or old-cluster deletion. Only `127.0.0.1:55479` is used. |
+| Verification | Node 24.23.0, pnpm 11.7.0 and PostgreSQL 17.12 reported their pinned versions. Typecheck, lint, 29 unit and 19 HTTP integration tests passed. Fresh local database connections and the 10/7-to-11/8 migration upgrade ran successfully. Source defects found by focused tests are tracked separately in the checkpoint. |
+| Status | Resolved on 2026-12-11; recurrence resolved on 2026-12-12 as below. |
+
+2026-12-12 recurrence: recorded binaries were absent again; preserved PostgreSQL log reported `could not open directory` for its timezone/timezonesets paths and `No such file or directory`. Restricted and elevated process inventories found no remaining Node/PostgreSQL processes. Re-extracted the same three SHA-512-verified cached archives into `%TEMP%/f061-verification-20261212`; initialized a separate loopback cluster without modifying old data. Dependencies and all prior logs preserved. Sequential PostgreSQL verification passed 33 entries, zero failures, one existing standby skip. No external action required; retain the durable Documents recovery snapshot because temporary directories have disappeared twice.
+
+
 Keep one entry per blocker. Use a stable ID and a status of Open or Resolved. Record the sanitized error exactly as observed. If a preflight stopped before an operation ran, record the observed preflight result. Keep resolved entries with their verification evidence.
 
 F05.4 uses the recovered pinned toolchain and fresh disposable loopback PostgreSQL procedure. Recovery follows B-005, B-006 and B-007. Hosted fixture, reader and recovery verification under B-002 and B-003, hosted email delivery, and production release readiness remain open. No hosted connection is needed for F05.4 local verification.

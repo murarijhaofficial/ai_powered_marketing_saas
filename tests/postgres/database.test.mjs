@@ -20,6 +20,7 @@ import { listen } from "../http.mjs";
 import { verifyOutbox } from "./outbox.mjs";
 import { verifyWebhooks } from "./webhooks.mjs";
 import { verifyOperations } from "./operations.mjs";
+import { verifyConnections } from "./connections.mjs";
 
 const requireDb = createRequire(new URL("../../packages/db/package.json", import.meta.url));
 const { Client, Pool } = requireDb("pg");
@@ -261,8 +262,8 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
     for (const [stream, settings, shardId] of [["control", upgradeEnv], ["tenant", tenantEnv(shardB), shardIds[1]]]) {
       let before = await migrate(stream, "status", settings, shardId);
       assert.deepEqual(before.filter(({ status }) => status === "applied").map(({ version }) => version), [1, 2]);
-      // Reconstruct the exact F05.3 ledgers before applying F05.4.
-      const previous = stream === "control" ? 9 : 6;
+      // Reconstruct the exact F05.4 ledgers before applying F06.1-B.
+      const previous = stream === "control" ? 10 : 7;
       const owner = stream === "control" ? oldControl : oldTenant;
       const metadata = stream + "_meta";
       for (const { sql: migration, version, name, checksum } of (await loadMigrationPlan(stream)).slice(2, previous)) {
@@ -594,7 +595,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
 
     const ledger = (await control.query("delete from control_meta.migration_history where version >= 3 returning version, name, checksum")).rows;
     try {
-      assert.deepEqual(ledger.map(({ version }) => version).sort((a, b) => a - b), [3, 4, 5, 6, 7, 8, 9, 10]);
+      assert.deepEqual(ledger.map(({ version }) => version).sort((a, b) => a - b), [3, 4, 5, 6, 7, 8, 9, 10, 11]);
       assert.equal(await main.check(), true);
       assert.deepEqual(await main.transaction(b, AccessMode.CONSISTENT_READ, get), { updatedByEditor: true });
       await assert.rejects(read(scope), { category: "schema_version" });
@@ -646,7 +647,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
     }
     const status = await migrate("control", "status", migrationEnv);
     assert.deepEqual(status.map(({ version, status }) => [version, status]),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((version) => [version, "applied"]));
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((version) => [version, "applied"]));
     const gate = (await control.query("delete from control_meta.migration_history where version >= 4 returning version, name, checksum")).rows;
     try {
       assert.equal(await main.check(), true);
@@ -1509,6 +1510,29 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
       runtime: await connect(url(shardA, roles[3])), reader: await connect(url(shardA, roles[4])),
       shardWorker: await connect(url(shardA, shardWorkerRole)),
     });
+  });
+  await t.test("F06.1-B trusted provider connections and cross-plane authorization", async (connectionTest) => {
+    const scopes = [
+      { organizationId: orgs[1], workspaceId: spaces[1], actorId: randomUUID() },
+      { organizationId: orgs[2], workspaceId: spaces[3], actorId: randomUUID() },
+    ];
+    for (const { actorId, organizationId } of scopes) {
+      await control.query("insert into control.actors (id) values ($1)", [actorId]);
+      await control.query("insert into control.organization_memberships values ($1,$2,'admin')", [organizationId, actorId]);
+    }
+    const workerEnv = { NODE_ENV: "test", WORKER_DIRECTORY_URL: url(controlDb, controlWorkerRole),
+      DB_SHARD_ENDPOINT_REFS: primaryRef.join(","), DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "500",
+      DB_CONNECT_TIMEOUT_MS: "500", [primaryRef[0]]: url(shardA, shardWorkerRole), [primaryRef[1]]: url(shardB, shardWorkerRole) };
+    // Earlier replica scenarios leave a directory reference set. Configure that
+    // reference so eventual reads reach the connection service's explicit denial.
+    const unavailableReplica = new URL(url(shardA, roles[4]));
+    unavailableReplica.port = "1";
+    const connectionRouter = (overrides) => router({
+      DB_SHARD_ENDPOINT_REFS: [...primaryRef, replicaRef].join(","), [replicaRef]: unavailableReplica.href, ...overrides,
+    });
+    await verifyConnections(connectionTest, { router: connectionRouter, control, owner: ownerA, scopes, workerEnv,
+      runtime: await connect(url(controlDb, roles[1])), reader: await connect(url(shardA, roles[4])),
+      worker: await connect(url(shardA, shardWorkerRole)) });
   });
   await t.test("F05.4 operational security and failure isolation", async (operationsTest) => {
     const scopes = [

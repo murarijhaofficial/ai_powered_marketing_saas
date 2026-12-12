@@ -1,5 +1,15 @@
 # Decisions
 
+## D-016 · Keep connection metadata on tenant primaries and resource ownership on the control primary
+
+- **Date** 2026-12-12
+- **Status** Accepted for the locally verified F06.1-B foundation
+- **Task** F06.1-B
+
+The existing immutable webhook binding is the sole reservation for an external provider/account/resource. Owner-managed attachment supplies a connection ID, revision and capability proof; runtime callers cannot mint those proofs. Tenant metadata uses FORCE RLS, immutable identity, revision-checked lifecycle changes and the existing authorization deadline. Capability authorization intersects the enabled registry, implemented adapter and trusted binding grants. Real providers remain disabled; only the explicitly enabled test synthetic adapter can activate.
+
+Ingress and worker dispatch, renewal and settlement check linked tenant state. The narrow worker fence belongs to `tenant_jobs`, with migrator ownership, `search_path=pg_catalog` and explicit runtime/worker EXECUTE grants. Workers receive no tenant-schema or direct table access. Revoked resource reservations remain reserved. Separate control/tenant commits retain D-015's bounded revocation window; this foundation does not enable OAuth, token storage or external effects. See [focused verification](F06.1-CHECKPOINT.md).
+
 Record durable decisions with an ID, date, status, rationale and relevant task or reference. If a decision changes, link the new entry from the one it supersedes.
 
 ## D-001 · GitHub is the shared development record

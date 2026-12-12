@@ -26,6 +26,9 @@ import { createWorkspaceOutbox } from "./workspace-outbox.ts";
 import type { EventMetadata, WorkspaceOutbox } from "./workspace-outbox.ts";
 import { acceptWebhook, resolveWebhook, takeWebhookRate } from "./webhooks.ts";
 import type { WebhookDisposition } from "./webhooks.ts";
+import { createWorkspaceConnections } from "./workspace-connections.ts";
+import type { WorkspaceConnections } from "./workspace-connections.ts";
+import { connectionPolicy, connectionProof, fenceConnection } from "./connection-authorization.ts";
 
 export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
 export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
@@ -34,10 +37,12 @@ type WorkspaceOperation<T> = (repositories: {
   settings: WorkspaceSettings & { removeWithEvent: (metadata: EventMetadata) => ReturnType<WorkspaceOutbox["record"]> };
   jobs: WorkspaceJobs;
   outbox: WorkspaceOutbox;
+  connections: WorkspaceConnections;
 }) => Promise<T>;
 type WorkspaceTarget = Omit<WorkspaceScope, "actorId">;
 
 export function createTenantRouter(env: NodeJS.ProcessEnv) {
+  const permitsConnection = connectionPolicy(env);
   const tuning = readDatabaseTuning(env);
   const { JOB_DEFAULT_MAX_ATTEMPTS } = readJobDefaults(env);
   const endpoints = readShardEndpoints(env);
@@ -108,6 +113,9 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
         const repositories = createWorkspaceSettingsScope(db, scope.organizationId, scope.workspaceId, writable);
         const jobs = createWorkspaceJobs(db, authorizedScope(context), route, JOB_DEFAULT_MAX_ATTEMPTS, repositories.execute);
         const outbox = createWorkspaceOutbox(db, authorizedScope(context), route, repositories.execute);
+        const connections = createWorkspaceConnections(db, scope.organizationId, scope.workspaceId, schema,
+          !("context" in target) && mode !== AccessMode.EVENTUAL_READ, repositories.execute,
+          (id) => connectionProof(directory, id, authorizedScope(context).actorId, scope.organizationId, scope.workspaceId), permitsConnection);
         const settings = {
           ...repositories.settings,
           removeWithEvent: (metadata: EventMetadata) => repositories.execute(async () => {
@@ -118,7 +126,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
         };
         entered = true;
         try {
-          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox }, db, schema, route));
+          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox, connections }, db, schema, route));
           repositories.finish();
           return result;
         } catch (error) {
@@ -166,6 +174,8 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
       if (!workspace) return "unmapped";
       return runTransaction({ workspace }, AccessMode.WRITE, async (_repositories, db, schema, route) => {
         signal.throwIfAborted();
+        if (workspace.connection && !await fenceConnection(db, workspace.organizationId, workspace.workspaceId,
+          workspace.connection, permitsConnection)) throw failure("permission");
         return acceptWebhook(db, schema, route, workspace, event, correlation);
       });
     },

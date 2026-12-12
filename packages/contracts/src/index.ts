@@ -22,3 +22,5 @@ export {
   parseSyntheticWebhook, parseWebhookWork, syntheticEventType, syntheticProvider, webhookIdentifier, webhookJobType, webhookReceived,
 } from "./webhooks.ts";
 export type { VerifiedWebhook, WebhookResource, WebhookWork } from "./webhooks.ts";
+export { capabilities, providerIds, providerRegistry, createProviderRegistry, canTransitionConnection } from "./providers.ts";
+export type { ConnectionStatus, ProviderAdapter, ProviderCapability, ProviderDefinition, ProviderId } from "./providers.ts";

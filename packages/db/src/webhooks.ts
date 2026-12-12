@@ -3,9 +3,12 @@ import { sql } from "drizzle-orm";
 import type { DatabaseConnection, DatabaseSession } from "./connection.ts";
 import { failure } from "./errors.ts";
 import { requireRuntimeSchema, webhookDirectoryVersion, webhookReceiptVersion } from "./schema-version.ts";
+import { bindingConnection } from "./connection-authorization.ts";
+import type { BindingConnection } from "./connection-authorization.ts";
 
 export type WebhookDisposition = "accepted" | "duplicate" | "conflict" | "unmapped";
-type Binding = { id: string; organizationId: string; workspaceId: string; actorId: string; expiresAt: string };
+type Binding = { id: string; organizationId: string; workspaceId: string; actorId: string; expiresAt: string;
+  connection?: BindingConnection };
 
 export function takeWebhookRate(connection: DatabaseConnection, provider: string, source: string) {
   return connection.transaction(false, async (db) => {
@@ -19,11 +22,14 @@ export function takeWebhookRate(connection: DatabaseConnection, provider: string
 
 export function resolveWebhook(connection: DatabaseConnection, { provider, account, resource }: WebhookResource) {
   return connection.transaction(true, async (db) => {
-    if (await requireRuntimeSchema(db, "control") < webhookDirectoryVersion) throw failure("schema_version");
+    if (await requireRuntimeSchema(db, "control") < Math.max(webhookDirectoryVersion, 11)) throw failure("schema_version");
     const { rows: [binding] } = await db.execute<Binding>(
       sql`select *, (transaction_timestamp() + interval '2 seconds')::text as "expiresAt"
         from webhook_directory.resolve(${provider}, ${account}, ${resource})`);
-    return binding;
+    if (!binding) return undefined;
+    const connection = await bindingConnection(db, binding.id, binding.actorId, binding.organizationId, binding.workspaceId);
+    if (!connection) return undefined;
+    return { ...binding, connection };
   });
 }
 
