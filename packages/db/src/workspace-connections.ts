@@ -9,6 +9,24 @@ import { connectionDecisionDeadline } from "./connection-authorization.ts";
 type Connection = { id: string; provider: ProviderId | "synthetic"; status: ConnectionStatus; revision: number };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+export async function authorizeBoundConnection(db: DatabaseSession, organizationId: string, workspaceId: string,
+  id: string, revision: number, capability: ProviderCapability, proofFor: (id: string) => Promise<ConnectionProof>,
+  permits: ReturnType<typeof connectionPolicy>) {
+  if (!uuid.test(id) || !Number.isSafeInteger(revision) || revision < 1 || revision > 2147483647) throw failure("constraint");
+  const { rows: [entry] } = await db.execute<Connection & { binding_id: string }>(sql`
+    select id, provider, status, authorization_revision as revision, binding_id
+    from tenant.provider_connections where id = ${id}::uuid and organization_id = ${organizationId}::uuid
+      and workspace_id = ${workspaceId}::uuid for share`);
+  if (!entry || entry.status !== "active" || entry.revision !== revision) throw failure("permission");
+  const proof = await proofFor(entry.id);
+  if (proof.connectionId !== entry.id || proof.bindingId !== entry.binding_id || proof.revision !== revision ||
+      proof.provider !== entry.provider || !permits(entry.provider, proof.capabilities, capability)) throw failure("permission");
+  await db.execute(sql`select set_config('app.authorization_expires_at',
+    least(current_setting('app.authorization_expires_at')::timestamptz, ${proof.expiresAt}::timestamptz)::text, true)`);
+  if (await connectionDecisionDeadline(db) <= performance.now()) throw failure("permission");
+  return { id: entry.id, revision: entry.revision, bindingId: proof.bindingId, provider: entry.provider };
+}
+
 /** Operations execute only within the router's authenticated primary transaction. */
 export function createWorkspaceConnections(db: DatabaseSession, organizationId: string, workspaceId: string,
   schema: number, authorized: boolean, execute: <T>(run: () => Promise<T>, mutation: boolean) => Promise<T>,
@@ -63,18 +81,7 @@ export function createWorkspaceConnections(db: DatabaseSession, organizationId: 
     }, true),
     authorize: (id: string, revision: number, capability: ProviderCapability) => execute(async () => {
       check();
-      if (!uuid.test(id) || !Number.isSafeInteger(revision) || revision < 1) throw failure("constraint");
-      const { rows: [entry] } = await db.execute<Connection & { binding_id: string }>(sql`
-        select id, provider, status, authorization_revision as revision, binding_id
-        from tenant.provider_connections where id = ${id}::uuid and organization_id = ${organizationId}::uuid
-          and workspace_id = ${workspaceId}::uuid for share`);
-      if (!entry || entry.status !== "active" || entry.revision !== revision) throw failure("permission");
-      const proof = await proofFor(id);
-      if (proof.connectionId !== id || proof.bindingId !== entry.binding_id || proof.revision !== revision ||
-          proof.provider !== entry.provider || !permits(entry.provider, proof.capabilities, capability)) throw failure("permission");
-      await db.execute(sql`select set_config('app.authorization_expires_at',
-        least(current_setting('app.authorization_expires_at')::timestamptz, ${proof.expiresAt}::timestamptz)::text, true)`);
-      if (await connectionDecisionDeadline(db) <= performance.now()) throw failure("permission");
+      const entry = await authorizeBoundConnection(db, organizationId, workspaceId, id, revision, capability, proofFor, permits);
       return { id: entry.id, revision: entry.revision, capability };
     }, true),
   };

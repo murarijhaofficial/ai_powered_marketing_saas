@@ -12,7 +12,7 @@ export const tenantProvisioningVersion = 3;
 export const outboxVersion = 5;
 export const webhookDirectoryVersion = 9;
 export const webhookReceiptVersion = 6;
-export const schemaVersion = { control: 11, tenant: 8 } as const;
+export const schemaVersion = { control: 11, tenant: 9 } as const;
 const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 
@@ -50,10 +50,11 @@ export async function requireRuntimeSchema(db: DatabaseSession, stream: Migratio
     if (!policy.rows[0]?.enforced) throw failure("permission");
     if (version >= 8) {
       const connections = await db.execute<{ enforced: boolean }>(sql`
-        select coalesce((select relrowsecurity and relforcerowsecurity
+        select count(*) = ${version >= 9 ? 2 : 1} and coalesce(bool_and(relrowsecurity and relforcerowsecurity
           and pg_get_userbyid(relowner) = case when current_user = ${legacy.runtime} then ${legacy.migrator} else ${restricted.migrator} end
-          and not pg_has_role(current_user, relowner, 'MEMBER')
-          from pg_class where oid = to_regclass('tenant.provider_connections')), false) as enforced`);
+          and not pg_has_role(current_user, relowner, 'MEMBER')), false) as enforced
+        from pg_class where oid = to_regclass('tenant.provider_connections')
+          or (${version >= 9} and oid = to_regclass('tenant.provider_credentials'))`);
       if (!connections.rows[0]?.enforced) throw failure("permission");
     }
   }

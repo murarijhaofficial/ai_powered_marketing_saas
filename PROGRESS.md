@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-14 · F06.2-B credential storage and authorization
+
+- Resumed `f04/workspace-shell` at `22b6fb9357b7cb23987a67189238349bb7481874`. Reviewed the F06.1 ownership and expiry fences before implementing the internal actor-only store. The tenant-primary migration, narrow routine privileges and authenticated revision and expiry are recorded in [D-020](DECISIONS.md#d-020--keep-credential-storage-behind-a-tenant-primary-actor-boundary).
+- Finalized the local F06.2-B checkpoint using the saved focused lint, service compilation, database package typecheck and PostgreSQL **43/43** results with zero failures, skips or cancellations. The four changed database modules reproduce the saved JavaScript and all four credential cases appear in the saved TAP report, which contains neither synthetic plaintext marker. Both disposable local servers stopped. See the [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-b-encrypted-credential-storage-verified) for changed paths and logs.
+- Fresh 11/9, incremental tenant 8→9 and repeat apply passed. The regenerated 20-file manifest matches the saved manifest and all 19 prior SQL hashes match F06.2-A. Tenant 0009 normalized SHA-256 is `d7c4c00fd1bf560cb42c2cc51b7a1ae7db01cdd585a0d668296b210be7d93b27`.
+- Next action is maintainer review of the local F06.2-B revision, then review of key lifecycle, recovery and the credential-use boundary against the [F06.2-C handoff](docs/F06.2-HANDOFF.md#f062-c-handoff). Full F06.2 milestone acceptance and hosted gates [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) and [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness) remain open.
+
 ## 2026-12-14 · F06.2-A credential encryption foundation
 
 - Started on `f04/workspace-shell` at `434e96b526a2b0969be6a9383a40102f8b20116c`. Added the private versioned credential cipher and synthetic tests. The scope, format, key authority boundary and follow-up work are in [D-019](DECISIONS.md#d-019--bind-credential-envelopes-to-the-stable-tenant-connection-identity) and the [F06.2-B handoff](docs/F06.2-HANDOFF.md#f062-b-handoff).

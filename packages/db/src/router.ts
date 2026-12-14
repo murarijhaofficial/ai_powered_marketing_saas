@@ -26,9 +26,11 @@ import { createWorkspaceOutbox } from "./workspace-outbox.ts";
 import type { EventMetadata, WorkspaceOutbox } from "./workspace-outbox.ts";
 import { acceptWebhook, resolveWebhook, takeWebhookRate } from "./webhooks.ts";
 import type { WebhookDisposition } from "./webhooks.ts";
-import { createWorkspaceConnections } from "./workspace-connections.ts";
+import { authorizeBoundConnection, createWorkspaceConnections } from "./workspace-connections.ts";
 import type { WorkspaceConnections } from "./workspace-connections.ts";
 import { connectionPolicy, connectionProof, fenceConnection } from "./connection-authorization.ts";
+import { createCredentialCipher } from "./credential-encryption.ts";
+import { createCredentialRepository } from "./workspace-credentials.ts";
 
 export const AccessMode = { WRITE: "WRITE", CONSISTENT_READ: "CONSISTENT_READ", EVENTUAL_READ: "EVENTUAL_READ" } as const;
 export type AccessMode = typeof AccessMode[keyof typeof AccessMode];
@@ -42,6 +44,17 @@ type WorkspaceOperation<T> = (repositories: {
 type WorkspaceTarget = Omit<WorkspaceScope, "actorId">;
 
 export function createTenantRouter(env: NodeJS.ProcessEnv) {
+  return createTenantServices(env).router;
+}
+
+/** Internal actor store. Deliberately omitted from the package entry point and metadata router. */
+export function createProviderCredentialStore(env: NodeJS.ProcessEnv, keyRing: unknown) {
+  const cipher = createCredentialCipher(keyRing);
+  const { credentialTransaction, router } = createTenantServices(env);
+  return { ...createCredentialRepository(cipher, credentialTransaction), close: router.close };
+}
+
+function createTenantServices(env: NodeJS.ProcessEnv) {
   const permitsConnection = connectionPolicy(env);
   const tuning = readDatabaseTuning(env);
   const { JOB_DEFAULT_MAX_ATTEMPTS } = readJobDefaults(env);
@@ -80,7 +93,8 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
   async function runTransaction<T>(
     target: { context: TenantContext } | { workspace: WorkspaceScope } | { workspace: WorkspaceTarget; sessionDigest: string },
     mode: AccessMode,
-    run: (repositories: Parameters<WorkspaceOperation<T>>[0], db: DatabaseSession, schema: number, route: ShardRoute) => Promise<T>,
+    run: (repositories: Parameters<WorkspaceOperation<T>>[0], db: DatabaseSession, schema: number,
+      route: ShardRoute, context: TenantContext) => Promise<T>,
   ): Promise<T> {
     try {
       if (closing) throw failure("unavailable");
@@ -126,7 +140,7 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
         };
         entered = true;
         try {
-          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox, connections }, db, schema, route));
+          const result = await activeTenant.run(context, () => run({ settings, jobs, outbox, connections }, db, schema, route, context));
           repositories.finish();
           return result;
         } catch (error) {
@@ -165,7 +179,18 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
     }
   }
 
-  return {
+  function credentialTransaction<T>(target: WorkspaceScope, id: string, revision: number,
+    run: (db: DatabaseSession, scope: WorkspaceScope, connection: Awaited<ReturnType<typeof authorizeBoundConnection>>) => Promise<T>) {
+    return runTransaction({ workspace: target }, AccessMode.WRITE, async (_repos, db, schema, _route, context) => {
+      if (schema < 9) throw failure("schema_version");
+      const scope = authorizedScope(context);
+      const connection = await authorizeBoundConnection(db, scope.organizationId, scope.workspaceId, id, revision, "webhooks",
+        (connectionId) => connectionProof(directory, connectionId, scope.actorId, scope.organizationId, scope.workspaceId), permitsConnection);
+      return run(db, scope, connection);
+    });
+  }
+
+  const router = {
     poolMetrics: () => ({ control: directory.stats(), shards: cache.stats() }),
     takeWebhookRate: (provider: string, source: string) => takeWebhookRate(directory, provider, source),
     async receiveWebhook(event: VerifiedWebhook, correlation: string, signal: AbortSignal): Promise<WebhookDisposition> {
@@ -208,4 +233,5 @@ export function createTenantRouter(env: NodeJS.ProcessEnv) {
       return closing;
     },
   };
+  return { router, credentialTransaction };
 }

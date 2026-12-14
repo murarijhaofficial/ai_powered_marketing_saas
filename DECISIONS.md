@@ -1,5 +1,13 @@
 # Decisions
 
+## D-020 · Keep credential storage behind a tenant-primary actor boundary
+
+- **Date** 2026-12-14
+- **Status** Accepted for the local F06.2-B foundation
+- **Task** F06.2-B
+
+Keep the credential table separate from connection metadata. The existing tenant runtime receives EXECUTE on two scoped routines and has no direct table access. Workers and readers receive no credential grants. The internal store requires current actor write access and the exact trusted control binding for an active connection, and uses a compare-and-swap credential revision for writes. The encrypted payload authenticates the credential revision, connection revision and expiry alongside the secret, so a prior envelope cannot be substituted under newer row metadata. After the read transaction commits, the store rechecks the monotonic deadline before lending the verified plaintext buffer to the synchronous consumer. No credential is introduced into the package entry point, metadata repository, HTTP handlers or worker jobs. See the [storage and recovery handoff](docs/F06.2-HANDOFF.md).
+
 ## D-019 · Bind credential envelopes to the stable tenant connection identity
 
 - **Date** 2026-12-14

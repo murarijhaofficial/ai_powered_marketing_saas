@@ -21,6 +21,7 @@ import { verifyOutbox } from "./outbox.mjs";
 import { verifyWebhooks } from "./webhooks.mjs";
 import { verifyOperations } from "./operations.mjs";
 import { verifyConnections } from "./connections.mjs";
+import { verifyCredentials } from "./credentials.mjs";
 
 // The synthetic policy checks the actual process as well as injected configuration.
 process.env.NODE_ENV = "test";
@@ -265,8 +266,8 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
     for (const [stream, settings, shardId] of [["control", upgradeEnv], ["tenant", tenantEnv(shardB), shardIds[1]]]) {
       let before = await migrate(stream, "status", settings, shardId);
       assert.deepEqual(before.filter(({ status }) => status === "applied").map(({ version }) => version), [1, 2]);
-      // Reconstruct the exact F05.4 ledgers before applying F06.1-B.
-      const previous = stream === "control" ? 10 : 7;
+      // Reconstruct the ledger immediately before each stream's latest migration.
+      const previous = stream === "control" ? 10 : 8;
       const owner = stream === "control" ? oldControl : oldTenant;
       const metadata = stream + "_meta";
       for (const { sql: migration, version, name, checksum } of (await loadMigrationPlan(stream)).slice(2, previous)) {
@@ -1540,6 +1541,10 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
     await verifyConnections(connectionTest, { router: connectionRouter, control, controlPeer: await connect(url(controlDb, roles[0])),
       owner: ownerA, scopes, sibling, workerEnv,
       runtime: await connect(url(controlDb, roles[1])), reader: await connect(url(shardA, roles[4])),
+      worker: await connect(url(shardA, shardWorkerRole)) });
+    await verifyCredentials(connectionTest, { router: connectionRouter, control, owner: ownerA, scopes, sibling,
+      env: { ...env, PROVIDER_SYNTHETIC_ENABLED: "1", DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "5000" },
+      runtime: await connect(url(shardA, roles[3])), reader: await connect(url(shardA, roles[4])),
       worker: await connect(url(shardA, shardWorkerRole)) });
   });
   await t.test("F05.4 operational security and failure isolation", async (operationsTest) => {

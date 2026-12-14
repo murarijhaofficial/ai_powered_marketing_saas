@@ -41,7 +41,10 @@ test("provider connection migration enforces scoped metadata and lifecycle", asy
   }
   const shard = randomUUID();
   const env = { NODE_ENV: "test", DB_TENANT_DIRECT_URL: url("shard_migrator"), DB_MIGRATION_APPLY: "1" };
-  assert.equal((await migrate("tenant", "apply", env, shard)).length, 8);
+  const applied = await migrate("tenant", "apply", env, shard);
+  assert.equal(applied.length, 9);
+  assert.ok(applied.every(({ status }) => status === "applied"));
+  assert.deepEqual(await migrate("tenant", "apply", env, shard), applied);
   owner = new Client({ connectionString: url("shard_migrator") });
   runtime = new Client({ connectionString: url("shard_runtime") });
   await owner.connect();
