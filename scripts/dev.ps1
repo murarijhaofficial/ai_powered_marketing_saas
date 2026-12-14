@@ -280,7 +280,7 @@ function Invoke-Verification {
 
 # Isolate subprocesses from application and libpq settings in the invoking shell.
 $savedEnvironment = @{}
-$isolated = '^(?:PG|DB_|DATABASE_URL|TEST_DATABASE_|WORKER_|SHARD_|PROVIDER_|WEBHOOK_|API_ORIGIN$|NODE_OPTIONS$|NODE_PATH$|NODE_ENV$|MARKETING_TEST_PASSWORD_FILE$|COREPACK_ENABLE_NETWORK$|NEXT_TELEMETRY_DISABLED$|PNPM_CONFIG_|NPM_CONFIG_OFFLINE$|PATH$)'
+$isolated = '^(?:PG|DB_|DATABASE_URL|TEST_DATABASE_|WORKER_|SHARD_|PROVIDER_|WEBHOOK_|OAUTH_SYNTHETIC_|API_ORIGIN$|NODE_OPTIONS$|NODE_PATH$|NODE_ENV$|MARKETING_TEST_PASSWORD_FILE$|COREPACK_ENABLE_NETWORK$|NEXT_TELEMETRY_DISABLED$|PNPM_CONFIG_|NPM_CONFIG_OFFLINE$|PATH$)'
 foreach ($entry in Get-ChildItem Env: | Where-Object Name -match $isolated) {
     $savedEnvironment[$entry.Name] = $entry.Value
     if ($entry.Name -ne 'PATH') { Remove-Item -LiteralPath ('Env:' + $entry.Name) }

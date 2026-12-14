@@ -11,3 +11,4 @@ export { createJobWorkerStore } from "./job-worker.ts";
 export type { ClaimedJob, JobResult, JobShard, JobWorkerStore, SettledJobStatus } from "./job-worker.ts";
 export type { EventDecision, PendingEvent } from "./job-worker.ts";
 export type { WebhookDisposition } from "./webhooks.ts";
+export { createSyntheticOAuthStore } from "./synthetic-oauth.ts";

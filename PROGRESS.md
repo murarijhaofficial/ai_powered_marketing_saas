@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-14 · F06.3-B synthetic OAuth start and callback
+
+- Implemented the test-only API harness and private-store adapter on `f04/workspace-shell` from `0b3b79c0de4a59797cb7a43f43309839bfe4a272`. Changed API wiring, the DB adapter and package entry point, DEV-01 environment isolation, the focused OAuth fixture and handoff records.
+- Focused lint, service build and API typecheck passed. Unit **10/10** and PostgreSQL **14/14** passed without skips, failures or cancellations. All 22 migration hashes match. The [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth) records the tested source fingerprint, recovered build and [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) process-inspection failures, and primary shutdown evidence.
+- F06.3-B is complete locally. Next action is maintainer review of this commit and the [F06.3-C authorization and reconciliation handoff](docs/F06.2-HANDOFF.md#f063-c-implementation-handoff). Full acceptance and hosted release gates remain open.
+
 ## 2026-12-14 · F06.3-A OAuth transaction state
 
 - Implemented the internal control-primary OAuth transaction store and control migration 0012 on `f04/workspace-shell` from `d41ba8075d7447185e819f81062a258c8952844f`. Changed the store, schema gate, migration history unit assertion, synthetic PostgreSQL tests and handoff records.

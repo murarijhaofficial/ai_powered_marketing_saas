@@ -29,7 +29,8 @@
     - [x] F06.2-D Maintainer review and full local acceptance passed, including the tenant schema gate, physical standby, migration integrity and the applicable CI dependency audit. See the [acceptance checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-final-local-acceptance).
   - [ ] F06.3 Secure OAuth framework. [F06.3 handoff](docs/F06.2-HANDOFF.md#f063-secure-oauth-framework-handoff)
     - [x] F06.3-A Provider-neutral, session-bound OAuth intents and protected PKCE, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state)
-    - [ ] F06.3-B Authenticated synthetic start and callback. [Implementation handoff](docs/F06.2-HANDOFF.md#f063-b-implementation-handoff)
+    - [x] F06.3-B Authenticated synthetic start and callback, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth)
+    - [ ] F06.3-C Ownership, credential persistence and reconciliation. [Implementation handoff](docs/F06.2-HANDOFF.md#f063-c-implementation-handoff)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

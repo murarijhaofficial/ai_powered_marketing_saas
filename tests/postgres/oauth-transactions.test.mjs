@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { createPrimaryConnection } from "../../packages/db/dist/connection.js";
 import { migrate } from "../../packages/db/dist/migrations.js";
 import { createOAuthTransactionStore } from "../../packages/db/dist/oauth-transactions.js";
+import { createAuthStore } from "../../packages/db/dist/auth.js";
+import { createApp } from "../../apps/api/dist/app.js";
+import { configureSyntheticOAuth } from "../../apps/api/dist/synthetic-oauth.js";
+import { listen } from "../http.mjs";
 
 const { Client } = createRequire(new URL("../../packages/db/package.json", import.meta.url))("pg");
 const hash = (value) => createHash("sha256").update(value);
@@ -63,7 +68,8 @@ test("OAuth intents on a restricted control primary", async (t) => {
     { DB_POOL_MAX: 5, DB_CONNECT_TIMEOUT_MS: 2_000, DB_STATEMENT_TIMEOUT_MS: 5_000, DB_IDLE_TIMEOUT_MS: 30_000 });
 
   const [org, workspace, otherOrg, otherWorkspace, actor, outsider, peer, shard] = Array.from({ length: 8 }, () => randomUUID());
-  const sessions = Array.from({ length: 4 }, () => randomBytes(32).toString("hex"));
+  const tokens = Array.from({ length: 5 }, () => randomBytes(32).toString("base64url"));
+  const sessions = tokens.map((token) => hash(token).digest("hex"));
   await owner.query("insert into control.actors (id) values ($1), ($2), ($3)", [actor, outsider, peer]);
   await owner.query("insert into control.organizations (id, name) values ($1, 'A'), ($2, 'B')", [org, otherOrg]);
   await owner.query("insert into control.workspaces (organization_id, id, name) values ($1, $2, 'A'), ($3, $4, 'B')",
@@ -81,6 +87,7 @@ test("OAuth intents on a restricted control primary", async (t) => {
   await createSession(sessions[1], actor);
   await createSession(sessions[2], outsider);
   await createSession(sessions[3], peer);
+  await createSession(sessions[4], actor);
   const scope = { sessionDigest: sessions[0], organizationId: org, workspaceId: workspace, requestId: randomUUID() };
   const binding = { provider: "synthetic", issuer: "https://issuer.invalid", redirectUri: "https://app.invalid/callback" };
   const key = randomBytes(32);
@@ -207,5 +214,177 @@ test("OAuth intents on a restricted control primary", async (t) => {
       where table_schema = 'control' and table_name = 'oauth_audit_events' order by ordinal_position`);
     assert.deepEqual(audit.rows.map(({ column_name }) => column_name),
       ["id", "occurred_at", "request_id", "intent_id", "actor_id", "organization_id", "workspace_id", "provider", "transition"]);
+  });
+
+  await t.test("synthetic start and callback over HTTP", async (http) => {
+    const previousMode = process.env.NODE_ENV;
+    process.env.NODE_ENV = "test";
+    http.after(() => {
+      if (previousMode === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousMode;
+    });
+    const host = "callback.synthetic.invalid";
+    const origin = "https://client.synthetic.invalid";
+    const path = "/v1/oauth/synthetic/callback";
+    const redirectUri = "https://" + host + path;
+    const configuration = { NODE_ENV: "test", DATABASE_URL: url("control_runtime"),
+      OAUTH_SYNTHETIC_VERIFIER_KEY: randomBytes(32).toString("hex"), OAUTH_SYNTHETIC_REDIRECT_URI: redirectUri };
+    const oauth = configureSyntheticOAuth(configuration);
+    http.after(() => oauth.store.close());
+    const auth = { store: createAuthStore(control), config: { NODE_ENV: "test", AUTH_ORIGIN: origin,
+      AUTH_RATE_LIMIT_KEY: randomBytes(32).toString("hex"), AUTH_TRUSTED_PROXIES: ["127.0.0.1"] } };
+    const base = await listen(http, createServer(createApp(async () => true, auth, undefined, undefined, undefined, oauth)));
+    const startPath = (organizationId = org, workspaceId = workspace, provider = "synthetic") =>
+      `/v1/organizations/${organizationId}/workspaces/${workspaceId}/oauth/${provider}/start`;
+    const writeHeaders = { Origin: origin, "X-CSRF-Protection": "1" };
+    function send(target, { method = "GET", session = 0, headers = {}, body, address = base } = {}) {
+      return new Promise((resolve, reject) => {
+        const cookies = session < 0 ? {} : { Cookie: "__Host-session=" + tokens[session] };
+        const req = request(address + target, { method, headers: {
+          Host: host, "X-Forwarded-Proto": "https", ...cookies, ...headers,
+        } }, (res) => {
+          const chunks = [];
+          res.on("data", (chunk) => chunks.push(chunk));
+          res.on("error", reject);
+          res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }));
+        });
+        req.on("error", reject);
+        req.end(body);
+      });
+    }
+    const post = (target, options) => send(target, { method: "POST", headers: writeHeaders, ...options });
+    async function start() {
+      const response = await post(startPath());
+      assert.equal(response.status, 200);
+      assert.equal(response.headers["cache-control"], "no-store");
+      const destination = new URL(JSON.parse(response.text).authorizationUrl);
+      assert.equal(destination.origin + destination.pathname, "https://oauth.synthetic.invalid/authorize");
+      assert.equal(destination.searchParams.get("redirect_uri"), redirectUri);
+      assert.equal(destination.searchParams.get("code_challenge_method"), "S256");
+      assert.ok(/^[A-Za-z0-9_-]{43}$/.test(destination.searchParams.get("code_challenge")));
+      const { rows: [intent] } = await owner.query(
+        "select intent_id from control.oauth_audit_events where request_id = $1 and transition = 'started'",
+        [response.headers["x-request-id"]]);
+      return { id: intent.intent_id, state: destination.searchParams.get("state") };
+    }
+    const params = (intent) => new URLSearchParams({ state: intent.state, iss: "https://oauth.synthetic.invalid",
+      code: randomBytes(24).toString("base64url") });
+    const callback = (query, options) => send(path + "?" + query, options);
+    const status = async (intent) => (await owner.query(
+      "select status, verifier_envelope is null as erased from control.oauth_transactions where id = $1", [intent.id])).rows[0];
+
+    await http.test("a valid callback completes once and returns a fixed, non-cacheable result", async () => {
+      const intent = await start();
+      const query = params(intent);
+      const results = await Promise.all([callback(query), callback(query)]);
+      assert.deepEqual(results.map((result) => result.status).sort(), [200, 400]);
+      const result = results.find((item) => item.status === 200);
+      assert.deepEqual(JSON.parse(result.text), { status: "completed" });
+      assert.equal(result.headers["cache-control"], "no-store");
+      assert.equal(result.headers["referrer-policy"], "no-referrer");
+      assert.equal(result.headers.location, undefined);
+      assert.deepEqual(await status(intent), { status: "completed", erased: true });
+      const { rows } = await owner.query(
+        "select transition from control.oauth_audit_events where intent_id = $1 order by occurred_at", [intent.id]);
+      assert.deepEqual(rows.map(({ transition }) => transition), ["started", "claimed", "completed"]);
+    });
+
+    await http.test("state, session, issuer, provider and registered callback substitutions leave the intent pending", async () => {
+      const intent = await start();
+      const query = params(intent);
+      const invalidState = new URLSearchParams(query);
+      invalidState.set("state", (intent.state[0] === "A" ? "B" : "A") + intent.state.slice(1));
+      const invalidIssuer = new URLSearchParams(query);
+      invalidIssuer.set("iss", "https://oauth.synthetic.invalid/");
+      assert.equal((await callback(invalidState)).status, 400);
+      assert.equal((await callback(query, { session: 4 })).status, 400);
+      assert.equal((await callback(query, { session: 3 })).status, 400);
+      assert.equal((await callback(query, { session: -1 })).status, 401);
+      assert.equal((await callback(invalidIssuer)).status, 400);
+      assert.equal((await send("/v1/oauth/facebook/callback?" + query)).status, 404);
+      assert.equal((await callback(query, { headers: { Host: "elsewhere.invalid" } })).status, 400);
+      assert.equal((await callback(query, { headers: { "X-Forwarded-Proto": "http" } })).status, 400);
+      assert.equal((await callback(query, { method: "HEAD" })).status, 400);
+      assert.deepEqual(await status(intent), { status: "pending", erased: false });
+      await owner.query("update control.auth_sessions set selected_workspace_id = $1 where token_digest = $2",
+        [otherWorkspace, sessions[0]]);
+      assert.equal((await callback(query)).status, 200);
+    });
+
+    await http.test("malformed, duplicate, conflicting and unexpected callback parameters fail closed", async () => {
+      const intent = await start();
+      const query = params(intent);
+      for (const extra of ["&state=duplicate", "&iss=duplicate", "&code=duplicate", "&error=access_denied",
+        "&redirect_uri=elsewhere", "&return_to=elsewhere", "&", "&%63ode=duplicate"]) {
+        assert.equal((await callback(query + extra)).status, 400);
+      }
+      query.delete("code");
+      for (const malformed of ["", "&code=", "&code=%C0%AF", "&code=%", "&code=two+words", "&error=unknown",
+        "&error=access_denied&error_description=ignored"]) {
+        assert.equal((await callback(query + malformed)).status, 400);
+      }
+      assert.deepEqual(await status(intent), { status: "pending", erased: false });
+    });
+
+    await http.test("provider denial and authenticated cancellation erase the verifier and reject replay", async () => {
+      const denied = await start();
+      const query = params(denied);
+      query.delete("code");
+      query.set("error", "access_denied");
+      const response = await callback(query);
+      assert.equal(response.status, 200);
+      assert.deepEqual(JSON.parse(response.text), { status: "denied" });
+      assert.equal((await callback(query)).status, 400);
+      assert.equal((await callback(params(denied))).status, 400);
+      assert.deepEqual(await status(denied), { status: "cancelled", erased: true });
+      const cancelled = await start();
+      const cancel = (session, headers = writeHeaders) => post("/v1/oauth/synthetic/cancel", {
+        session, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ state: cancelled.state }),
+      });
+      assert.equal((await cancel(0, {})).status, 403);
+      assert.equal((await cancel(4)).status, 400);
+      assert.equal((await cancel(0)).status, 204);
+      assert.equal((await cancel(0)).status, 400);
+      assert.equal((await callback(params(cancelled))).status, 400);
+      assert.deepEqual(await status(cancelled), { status: "cancelled", erased: true });
+    });
+
+    await http.test("CSRF, missing sessions, viewers, other tenants and revoked or expired intents are rejected", async () => {
+      assert.equal((await post(startPath(), { headers: { Origin: origin } })).status, 403);
+      assert.equal((await post(startPath(), { session: -1 })).status, 401);
+      assert.equal((await post(startPath(), { session: 2 })).status, 403);
+      assert.equal((await post(startPath(otherOrg, otherWorkspace), { session: 3 })).status, 403);
+      assert.equal((await post(startPath(org, workspace, "facebook"))).status, 404);
+      const expired = await start();
+      await owner.query("update control.oauth_transactions set expires_at = clock_timestamp() where id = $1", [expired.id]);
+      assert.equal((await callback(params(expired))).status, 400);
+      const revoked = await start();
+      await owner.query("update control.organization_memberships set revoked_at = clock_timestamp() where organization_id = $1 and actor_id = $2", [org, actor]);
+      try {
+        assert.equal((await callback(params(revoked))).status, 400);
+        assert.deepEqual(await status(revoked), { status: "pending", erased: false });
+      } finally {
+        await owner.query("update control.organization_memberships set revoked_at = null where organization_id = $1 and actor_id = $2", [org, actor]);
+      }
+    });
+
+    await http.test("registered URI validation and production configuration and routing fail closed", async () => {
+      for (const invalid of [redirectUri + "?", redirectUri + "/", redirectUri + "#x", redirectUri.replace("https:", "http:")]) {
+        assert.throws(() => configureSyntheticOAuth({ ...configuration, OAUTH_SYNTHETIC_REDIRECT_URI: invalid }),
+          { message: "Invalid environment variables: OAUTH_SYNTHETIC_REDIRECT_URI" });
+      }
+      assert.throws(() => configureSyntheticOAuth({ ...configuration, NODE_ENV: "production" }),
+        { message: "Invalid environment variables: OAUTH_SYNTHETIC_VERIFIER_KEY" });
+      process.env.NODE_ENV = "production";
+      try {
+        assert.throws(() => configureSyntheticOAuth(configuration),
+          { message: "Invalid environment variables: OAUTH_SYNTHETIC_VERIFIER_KEY" });
+        const address = await listen(http, createServer(createApp(async () => true, auth, undefined, undefined, undefined, oauth)));
+        assert.equal((await post(startPath(), { address })).status, 404);
+        assert.equal((await send(path, { address })).status, 404);
+      } finally {
+        process.env.NODE_ENV = "test";
+      }
+    });
   });
 });

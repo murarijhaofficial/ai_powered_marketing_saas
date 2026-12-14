@@ -11,9 +11,11 @@ import type { TenantManagement } from "@marketing/db";
 import type { TransactionalEmail } from "./transactional-email.ts";
 import { createWebhookRouter } from "./webhooks.ts";
 import type { WebhookOptions } from "./webhooks.ts";
+import { createSyntheticOAuthRouter } from "./synthetic-oauth.ts";
+import type { SyntheticOAuth } from "./synthetic-oauth.ts";
 
 export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOptions, management?: TenantManagement,
-  email?: TransactionalEmail, webhooks?: WebhookOptions): Express {
+  email?: TransactionalEmail, webhooks?: WebhookOptions, oauth?: SyntheticOAuth): Express {
   const app = express();
   app.disable("x-powered-by");
   app.disable("etag");
@@ -42,6 +44,7 @@ export function createApp(checkDatabase: () => Promise<boolean>, auth?: AuthOpti
 
   if (auth) {
     app.use("/v1/auth", createAuthRouter(auth, email));
+    if (oauth && process.env.NODE_ENV === "test") app.use(createSyntheticOAuthRouter(auth, oauth));
     if (management) app.use("/v1", createTenantManagementRouter(auth, management, email));
   }
 

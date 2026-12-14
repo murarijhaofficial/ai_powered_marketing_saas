@@ -4,6 +4,7 @@ import { readApiEnv, readAuthEnv, readDatabaseTuning } from "@marketing/config";
 import { createControlAuth, createDatabase, createTenantRouter } from "@marketing/db";
 import { createApp } from "./app.ts";
 import { syntheticWebhookAdapter } from "./webhook-adapters.ts";
+import { configureSyntheticOAuth } from "./synthetic-oauth.ts";
 
 function start() {
   const env = readApiEnv(process.env);
@@ -12,6 +13,8 @@ function start() {
     throw new Error("Invalid environment variables: WEBHOOK_SYNTHETIC_SECRET");
   }
   const authConfig = readAuthEnv(process.env);
+  const oauth = configureSyntheticOAuth(process.env);
+  if (oauth && !authConfig) throw new Error("Invalid environment variables: AUTH_ORIGIN");
   const tenants = process.env.DB_SHARD_ENDPOINT_REFS !== undefined ? createTenantRouter(process.env) : undefined;
   const control = tenants ?? (authConfig ? createControlAuth(process.env) : undefined);
   const database = control ?? (env.DATABASE_URL && createDatabase(env.DATABASE_URL, readDatabaseTuning(process.env)));
@@ -36,7 +39,7 @@ function start() {
       if (draining) return false;
       const ready = await (management ? management.check() : auth ? auth.store.check() : database?.check());
       return ready === true && !draining;
-    }, auth, management, undefined, webhooks),
+    }, auth, management, undefined, webhooks, oauth),
   );
   const host = env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1";
 
@@ -61,7 +64,7 @@ function start() {
     deadline.unref();
 
     server.close(() => {
-      void database?.close().catch(() => {
+      void Promise.all([database?.close(), oauth?.store.close()]).catch(() => {
         console.error(JSON.stringify({ service: "api", event: "database_close_error" }));
         process.exitCode = 1;
       });

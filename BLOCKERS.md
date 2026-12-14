@@ -14,6 +14,8 @@
 
 F06.3-A encountered `Test-Path : Access is denied` on the existing private fixture marker and `Get-CimInstance : Access denied` (HRESULT `0x80041003`) during inspection. It reused the permanent tools with a new private disposable directory and verified the loopback server's configured directory and role with the existing database health check after validating the PID file and executable. No external action is required for that run. [F06.3-A checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state)
 
+F06.3-B reproduced the CIM restriction and used the same recovery with a fresh private fixture and the permanent tools. DEV-01 database health verified the primary, focused PostgreSQL tests passed and fast shutdown removed the PID file. No external action is required for this run. [F06.3-B checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth)
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |

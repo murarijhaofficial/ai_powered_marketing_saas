@@ -1,5 +1,11 @@
 # Decisions
 
+## D-025 · Bind synthetic OAuth callbacks to one registered URI
+
+- **Task** F06.3-B
+
+Use a fixed HTTPS callback with exact Host, scheme and path validation. Seal the initiating workspace and random state proof with a dedicated derived key bound to the initiating session. Keep the existing control-primary authorization and atomic state transitions. Permit the synthetic adapter only with explicit test configuration and a loopback control database. [F06.3-C handoff](docs/F06.2-HANDOFF.md#f063-c-implementation-handoff)
+
 ## D-024 · Keep pending OAuth intents on the control primary
 
 - **Date** 2026-12-14
