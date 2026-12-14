@@ -9,8 +9,8 @@
 | Cause | The sandbox restricted process inspection. The alternate shell lacked access to the private fixture directory. |
 | Required external action | None for this run. |
 | Security constraints | Limit shutdown to the verified disposable loopback primary on port 55481. Use the private fixture secret file to verify its data directory and role before shutdown. |
-| Verification | DEV-01 `database-health` verified the loopback primary. Pinned `pg_ctl stop -m fast -w` succeeded. `pg_ctl status` reported `no server running`, the PID file was absent and the server log confirmed shutdown. |
-| Status | Resolved for this fixture. See the [review checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-d-maintainer-security-review). |
+| Verification | DEV-01 `database-health` verified the focused loopback primary. Pinned `pg_ctl stop -m fast -w` succeeded, `pg_ctl status` reported `no server running`, and the PID file and server log confirmed shutdown. At full acceptance both stop logs recorded success, both server logs recorded shutdown and both PID files were absent. |
+| Status | Resolved for the focused and full local fixtures. Hosted verification remains tracked under B-002 and B-003. [Final checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-final-local-acceptance) |
 
 ## B-010 · Windows PowerShell full-run test summary decoding
 

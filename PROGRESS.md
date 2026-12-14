@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-14 · F06.2 final local acceptance
+
+- Reviewed the saved DEV-01.1 full run for the clean `f04/workspace-shell` checkout at `417a4baa9eecd7be9f8541ee4179425ecdb077bf`. Unit **37/37**, HTTP integration **19/19**, PostgreSQL **49/49** and production smoke **1/1** passed. Total **106/106**, with zero failures, skips, cancellations or todos. Lint, typecheck and production build passed. Verified physical standby streaming and clean shutdown of both disposable servers.
+- Recomputed the manifest with pinned Node 24.23.0. All **21** normalized migration hashes match the saved manifest and baseline `896c3f51a24937a97b0017554696da64b3cb843f`. Schema versions are control 11 and tenant 10. Reused the passing CI dependency audit because the audit inputs match F06.1. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-final-local-acceptance) for evidence paths and provenance.
+- Closure changes cover `TASKS.md`, `PROGRESS.md`, `BLOCKERS.md`, `DECISIONS.md`, `F06.1-CHECKPOINT.md` and `docs/F06.2-HANDOFF.md`. F06.2 is locally complete. [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification), [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness) and the [operational release gates](docs/F06.2-HANDOFF.md#local-acceptance-and-release-gates) remain open. Next action is maintainer review of the local acceptance commit, then review and scope F06.3-A against the [OAuth handoff](docs/F06.2-HANDOFF.md#f063-secure-oauth-framework-handoff).
+
 ## 2026-12-14 · F06.2-D migration history unit-test correction
 
 - From `f04/workspace-shell` at `1ec141c81da04969342def3c3f0b6e9fed83dbed`, corrected `tests/unit/database.test.mjs` to expect tenant migration versions 1–10. The test also verified control versions 1–11. Migration SQL and validation code were untouched.

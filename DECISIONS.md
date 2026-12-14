@@ -1,9 +1,19 @@
 # Decisions
 
+## D-023 · Keep credential consumption and recovery behind explicit authorization boundaries
+
+- **Date** 2026-12-14
+- **Status** Accepted for local F06.2 closure
+- **Task** F06.2-D
+
+Keep credential access inside the actor-scoped tenant-primary store and restrict plaintext delivery to the existing trusted synchronous consumer. Treat the two-second cross-database decision interval as a residual revocation window that depends on synchronized clocks. Require a separately reviewed authorization and credential-use design before asynchronous use or provider side effects.
+
+Hosted use requires environment-scoped key custody, verified log redaction, controlled retirement across writable primaries and recovery windows, and reconciliation against an independent authority after restoration. [Local acceptance and release gates](docs/F06.2-HANDOFF.md#local-acceptance-and-release-gates)
+
 ## D-022 · Require the lifecycle migration for credential access
 
 - **Date** 2026-12-14
-- **Status** Verified in focused local review
+- **Status** Verified in focused review and full local acceptance
 - **Task** F06.2-D
 
 Gate all actor credential operations on tenant schema 10. Schema 9 supports encrypted storage but permits lifecycle changes without credential deletion. Keep the existing metadata schema gate during upgrade. [F06.2-D review](F06.1-CHECKPOINT.md#2026-12-14--f062-d-maintainer-security-review)
