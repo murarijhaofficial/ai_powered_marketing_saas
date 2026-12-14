@@ -16,6 +16,7 @@ test("provider registry validates registration and prevents production synthetic
   assert.throws(() => createProviderRegistry([fixture(), fixture()], "test"));
   assert.throws(() => createProviderRegistry([{ ...fixture(), capabilities: ["invalid"] }], "test"));
   assert.throws(() => createProviderRegistry([{ ...fixture(), accountTypes: ["account", "account"] }], "test"));
+  assert.throws(() => createProviderRegistry([{ ...fixture(), capabilities: new Array(1) }], "test"));
   const input = fixture();
   const registry = createProviderRegistry([input], "test");
   input.capabilities.push("comments");

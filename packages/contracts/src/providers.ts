@@ -30,7 +30,7 @@ export interface ProviderAdapter {
 const identifier = /^[a-z][a-z0-9_]{0,63}$/;
 const capabilitySet = new Set<string>(capabilities);
 function uniqueStrings(values: readonly string[], valid: (value: string) => boolean) {
-  return Array.isArray(values) && values.every((value) => typeof value === "string" && valid(value)) &&
+  return Array.isArray(values) && Array.from(values).every((value) => typeof value === "string" && valid(value)) &&
     new Set(values).size === values.length;
 }
 

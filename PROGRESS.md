@@ -1,5 +1,16 @@
 # Progress
 
+## 2026-12-14 · F06.1-C local milestone acceptance
+
+- Accepted on `f04/workspace-shell` from DEV-01 `550772fe32cfc54d1726c0f6f9a3c56c5eeab428`. Checked all 15 original overlay paths against the existing source snapshot and reused applicable passing work. Final source and dependencies match the verified revision. The only subsequent edits were acceptance records and the F06.2 handoff.
+- Full lint, typecheck, production build and CI dependency audit passed. Unit **29/29**, HTTP integration **19/19**, PostgreSQL **40/40** including readiness and physical standby, and production smoke **1/1** passed with zero failures, skips or cancellations. Verified workspace and linked-worker lock-wait expiry, tenant isolation and FORCE RLS, narrow grants, row and mutation commit fences, pool recovery and fresh, upgrade and repeat migrations. All 19 normalized SQL files match DEV-01, including 17 historical migrations verified against F05.4. Both disposable local servers stopped cleanly.
+- [Acceptance evidence, changed paths and next action](F06.1-CHECKPOINT.md). [B-009](BLOCKERS.md#b-009--f061-b-interrupted-temporary-verification-tools) and [B-010](BLOCKERS.md#b-010--windows-powershell-full-run-test-summary-decoding) are resolved for local acceptance. Hosted fixtures and reader access [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification), hosted recovery [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness), and the production gates in the [F06.2 handoff](docs/F06.2-HANDOFF.md) remain open. Next action is maintainer review of the local F06.1-C commit with the acceptance evidence.
+
+## 2026-12-14 · F06.1-C focused failure resolution
+
+- Resumed `f04/workspace-shell` at `550772fe32cfc54d1726c0f6f9a3c56c5eeab428` with all 13 unfinished paths preserved. The isolated DEV-01 registry run reproduced the sparse-array failure, and the working-tree provider suite passed 4/4. Focused lint and service compilation passed. All 19 normalized migration hashes match DEV-01.
+- Tightened the workspace and linked-worker deadline checks and added a workspace row-lock regression. Updated the lock observer and bounded-pool recovery assertions, and supplied generated SCRAM fixture credentials for the standalone tenant migration test. Final focused PostgreSQL passed 39/39 with zero skips, including the observed lock waits, commit fences, pool recovery, migration and physical standby. Both servers stopped cleanly. See [the compact checkpoint](F06.1-CHECKPOINT.md) for paths, prior failures and logs. F06.1-C stays open for separately authorized milestone acceptance.
+
 ## Current checkpoint · DEV-01
 
 - **2026-12-14.** Windows development workflow on `f04/workspace-shell`, starting at `28dcb072a117f35b083079718c570144d099db58`. F06.1-C provider connection review and final acceptance remain open. The 13 existing tracked/untracked review paths matched `C:/Users/kj871/Documents/marketing-saas-f061c-checkpoint-20261212-175140` byte for byte. The final F06.1-B snapshot also passed all 22 recorded hashes.

@@ -22,6 +22,9 @@ import { verifyWebhooks } from "./webhooks.mjs";
 import { verifyOperations } from "./operations.mjs";
 import { verifyConnections } from "./connections.mjs";
 
+// The synthetic policy checks the actual process as well as injected configuration.
+process.env.NODE_ENV = "test";
+
 const requireDb = createRequire(new URL("../../packages/db/package.json", import.meta.url));
 const { Client, Pool } = requireDb("pg");
 const { sql } = requireDb("drizzle-orm");
@@ -1520,6 +1523,10 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
       await control.query("insert into control.actors (id) values ($1)", [actorId]);
       await control.query("insert into control.organization_memberships values ($1,$2,'admin')", [organizationId, actorId]);
     }
+    const sibling = { ...scopes[0], workspaceId: randomUUID() };
+    await control.query("insert into control.workspaces (id,organization_id,name) values ($1,$2,'Connection sibling')",
+      [sibling.workspaceId, sibling.organizationId]);
+    await seedWorkspace(ownerA, sibling.organizationId, sibling.workspaceId, {});
     const workerEnv = { NODE_ENV: "test", WORKER_DIRECTORY_URL: url(controlDb, controlWorkerRole),
       DB_SHARD_ENDPOINT_REFS: primaryRef.join(","), DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "500",
       DB_CONNECT_TIMEOUT_MS: "500", [primaryRef[0]]: url(shardA, shardWorkerRole), [primaryRef[1]]: url(shardB, shardWorkerRole) };
@@ -1530,7 +1537,8 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
     const connectionRouter = (overrides) => router({
       DB_SHARD_ENDPOINT_REFS: [...primaryRef, replicaRef].join(","), [replicaRef]: unavailableReplica.href, ...overrides,
     });
-    await verifyConnections(connectionTest, { router: connectionRouter, control, owner: ownerA, scopes, workerEnv,
+    await verifyConnections(connectionTest, { router: connectionRouter, control, controlPeer: await connect(url(controlDb, roles[0])),
+      owner: ownerA, scopes, sibling, workerEnv,
       runtime: await connect(url(controlDb, roles[1])), reader: await connect(url(shardA, roles[4])),
       worker: await connect(url(shardA, shardWorkerRole)) });
   });

@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import type { DatabaseSession } from "./connection.ts";
 import { failure } from "./errors.ts";
 import type { ConnectionProof, connectionPolicy } from "./connection-authorization.ts";
+import { connectionDecisionDeadline } from "./connection-authorization.ts";
 
 type Connection = { id: string; provider: ProviderId | "synthetic"; status: ConnectionStatus; revision: number };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -73,6 +74,7 @@ export function createWorkspaceConnections(db: DatabaseSession, organizationId: 
           proof.provider !== entry.provider || !permits(entry.provider, proof.capabilities, capability)) throw failure("permission");
       await db.execute(sql`select set_config('app.authorization_expires_at',
         least(current_setting('app.authorization_expires_at')::timestamptz, ${proof.expiresAt}::timestamptz)::text, true)`);
+      if (await connectionDecisionDeadline(db) <= performance.now()) throw failure("permission");
       return { id: entry.id, revision: entry.revision, capability };
     }, true),
   };

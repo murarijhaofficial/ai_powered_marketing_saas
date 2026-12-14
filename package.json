@@ -17,7 +17,7 @@
     "test": "pnpm run test:unit && pnpm run test:integration",
     "build": "pnpm -r build",
     "test:smoke": "node --test \"tests/smoke/*.test.mjs\"",
-    "test:postgres": "node --test \"tests/postgres/*.test.mjs\"",
+    "test:postgres": "node --test --test-concurrency=1 \"tests/postgres/*.test.mjs\"",
     "db:migrate": "pnpm --filter @marketing/db... build && node packages/db/dist/migrate-cli.js"
   },
   "devDependencies": {

@@ -1,5 +1,13 @@
 # Decisions
 
+## D-018 · Enforce the provider decision deadline after lock waits
+
+- **Date** 2026-12-14
+- **Status** Accepted
+- **Task** F06.1-C
+
+Provider capability authorization keeps the earlier of the workspace route decision and the trusted binding proof. The workspace and linked-worker checks sample the remaining interval on the tenant primary after obtaining the connection row lock. They account for elapsed time conservatively on the process monotonic clock, including transaction completion for the linked-worker decision. A fresh control proof cannot extend an already expired workspace route decision. Deferred mutation commit fences and worker privileges remain as defined in [D-016](#d-016--keep-connection-metadata-on-tenant-primaries-and-resource-ownership-on-the-control-primary). Separate control and tenant commits retain the two-second revocation window and require synchronized database clocks. Authorization must be current at the operation boundary. See [local acceptance evidence](F06.1-CHECKPOINT.md).
+
 ## D-017 · Reuse pinned tools and separate focused checks from milestone acceptance
 
 - **Date** 2026-12-14

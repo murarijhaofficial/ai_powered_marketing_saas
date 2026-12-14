@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { migrate } from "../../packages/db/dist/migrations.js";
@@ -13,6 +13,7 @@ test("provider connection migration enforces scoped metadata and lifecycle", asy
   await admin.connect();
   const database = `f061_${randomUUID().replaceAll("-", "")}`;
   const roles = ["shard_migrator", "shard_runtime", "shard_reader", "shard_job_worker"];
+  const passwords = new Map(roles.map((role) => [role, randomBytes(32).toString("hex")]));
   const createdRoles = [];
   let owner;
   let runtime;
@@ -24,7 +25,7 @@ test("provider connection migration enforces scoped metadata and lifecycle", asy
     await admin.end();
   });
   for (const role of roles) {
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
+    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${passwords.get(role)}'`);
     createdRoles.push(role);
   }
   await admin.query(`CREATE DATABASE "${database}"`);
@@ -35,7 +36,7 @@ test("provider connection migration enforces scoped metadata and lifecycle", asy
     const result = new URL(endpoint);
     result.pathname = `/${database}`;
     result.username = role;
-    result.password = "";
+    result.password = passwords.get(role);
     return result.href;
   }
   const shard = randomUUID();

@@ -179,7 +179,7 @@ export async function verifyOperations(t, { apiEnv, workerEnv, control, ownerA, 
 
   await t.test("bounded pools reject saturation and recover terminated connections", async () => {
     const env = { NODE_ENV: "test", TARGET: workerEnv[refB] };
-    const connection = createPrimaryConnection(readDatabaseEndpoint(env, "TARGET"), readDatabaseTuning({ DB_POOL_MAX: "2", DB_CONNECT_TIMEOUT_MS: "100", DB_STATEMENT_TIMEOUT_MS: "200" }));
+    const connection = createPrimaryConnection(readDatabaseEndpoint(env, "TARGET"), readDatabaseTuning({ DB_POOL_MAX: "2", DB_CONNECT_TIMEOUT_MS: "500", DB_STATEMENT_TIMEOUT_MS: "200" }));
     try {
       const started = performance.now();
       const pids = new Set();
@@ -189,11 +189,15 @@ export async function verifyOperations(t, { apiEnv, workerEnv, control, ownerA, 
         const { rows: [row] } = await db.execute(sql`select pg_backend_pid() as pid, pg_sleep(0.05)`);
         pids.add(row.pid);
       })));
-      assert.ok(results.some(({ status }) => status === "rejected"));
+      assert.ok(results.some(({ status, reason }) => status === "rejected" && reason.category === "unavailable"));
       assert.ok(connection.stats().total <= 2);
       assert.equal(connection.stats().waiting, 0);
-      for (const pid of pids) await admin.query("select pg_terminate_backend($1)", [pid]);
-      await delay(50);
+      assert.ok(pids.size > 0, "The pool must open a backend before recovery can be tested");
+      for (const pid of pids) {
+        const { rows: [row] } = await admin.query("select pg_terminate_backend($1, 2000) as terminated", [pid]);
+        assert.equal(row.terminated, true);
+      }
+      await waitFor(async () => connection.stats().total === 0, "terminated pool clients to be removed");
       assert.equal(await connection.check(), true);
       assert.ok(connection.stats().total <= 2);
       t.diagnostic(JSON.stringify({ check: "pool_saturation", requests: 32, maxConnections: 2,

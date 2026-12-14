@@ -22,7 +22,19 @@ Express verifies a provider-specific signature on the received bytes before pars
 
 F05.4 shares verified ingress rate accounting on the control primary. Organization suspension and fresh decisions gate tenant work; deferred tenant triggers bound decisions to two seconds through commit processing. Polling lanes, shard cooldown, finite database deadlines and bounded pool admission isolate shard failures. Retention preserves active dependencies and audited replay keeps operation identity. Control and tenant transactions remain independent, so revocation races within that short deadline are explicit. [Operational guarantees and release gates](F05-OPERATIONS.md)
 
-## References
+## Provider registry and connections (F06.1)
+
+`packages/contracts/src/providers.ts` owns immutable provider definitions, runtime validation, adapter versions, capability intersection and lifecycle transitions. The seven real provider entries are disabled placeholders with no advertised operations. The only implemented adapter capability is synthetic `webhooks`, available when both server configuration and the actual process explicitly select the test environment. Pending metadata for a disabled real provider does not imply connectivity or authorize work.
+
+`tenant.provider_connections` stores workspace-scoped metadata on the assigned primary. Authenticated actor/session router transactions expose the connection repository; context-only and eventual-read access are denied. The repository checks current workspace access, status, optimistic revision and a trusted control-primary proof. Authorization intersects the enabled definition, the fixed server adapter/version and reserved capability grants. No caller can submit an adapter, grant set or external ownership claim through this service.
+
+`webhook_directory.bindings` remains the sole authority for a provider/account/resource tuple. Its unique reservation, original organization, workspace and processing actor survive revocation. Only the control schema owner can attach a connection/revision proof in this foundation. Connection and binding IDs are unique on their respective planes; attachment is immutable. Ingress and workers match both sides, hold the tenant connection row through the local mutation, and retain F05 route, lease and deadline fences. Unlinked synthetic F05 bindings retain their existing behavior. Updated workers require control 11 / tenant 8; webhook ingress requires control 11. Apply migrations before rolling out these processes. F05 behavior is preserved on the upgraded schemas, not promised against an unmigrated database.
+
+There is no distributed transaction. Create pending tenant metadata, reserve/attach the trusted control binding, then activate the exact next tenant revision. An unattached or partially attached connection cannot authorize work. If activation fails before commit, retry the unchanged pending revision; after an uncertain commit, read the primary status/revision first. A lifecycle change invalidating an attached revision is intentionally not repaired by rewriting the reservation. Automatic reconnect, attachment replacement and operator reconciliation require a separately reviewed protocol. Do not delete a reservation or reassign its resource to recover. Existing F05 outbox retries preserve receipt/event identity for already committed ingress.
+
+Connection checks recheck the two-second authorization deadline on the tenant clock before returning, including after local lock waits. Deferred triggers also enforce the deadline at durable mutation boundaries. This still permits a bounded cross-plane revocation race and assumes synchronized clocks and trusted service credentials. F06.1 carries no credentials, OAuth state, token expiry timestamps or external mutations. `expired` is an enforced lifecycle state; future credential expiry must feed authorization explicitly. See [security boundaries](SECURITY.md#provider-connection-security-f061) and the [F06.2 handoff](F06.2-HANDOFF.md).
+
+## External references
 https://neon.com/docs/introduction/read-replicas
 https://neon.com/docs/connect/connection-pooling
 https://render.com/docs/free

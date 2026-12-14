@@ -10,7 +10,7 @@ import { databaseError, failure } from "./errors.ts";
 import { createPoolCache } from "./pool-cache.ts";
 import { requireRestrictedRole, schemaVersion } from "./schema-version.ts";
 import type { MigrationStream } from "./schema-version.ts";
-import { bindingConnection, connectionPolicy, fenceConnection } from "./connection-authorization.ts";
+import { bindingConnection, connectionDecisionDeadline, connectionPolicy, fenceConnection } from "./connection-authorization.ts";
 import type { BindingConnection } from "./connection-authorization.ts";
 
 export type JobShard = { id: string; reference: string };
@@ -123,9 +123,12 @@ export function createJobWorkerStore(env: NodeJS.ProcessEnv) {
       return { ...result, connection: proof?.connectionId ? { proof, scope } : undefined };
     });
     if (fresh.access === "allowed" && fresh.connection) {
-      const allowed = await onShard(shard, (db) => fenceConnection(db, scope.organizationId, scope.workspaceId,
-        fresh.connection!.proof, permitsConnection));
-      if (!allowed) fresh.access = "denied";
+      const { proof } = fresh.connection;
+      const deadline = await onShard(shard, async (db) => {
+        if (!await fenceConnection(db, scope.organizationId, scope.workspaceId, proof, permitsConnection)) return -Infinity;
+        return connectionDecisionDeadline(db);
+      }, fresh.expiresAt);
+      if (deadline <= performance.now()) fresh.access = "denied";
     }
     return fresh;
   }

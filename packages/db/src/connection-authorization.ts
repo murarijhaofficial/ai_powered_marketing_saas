@@ -37,6 +37,17 @@ export async function bindingConnection(db: DatabaseSession, binding: string, ac
   return proof;
 }
 
+/** Use the tenant clock after lock waits and a conservative monotonic deadline for the result. */
+export async function connectionDecisionDeadline(db: DatabaseSession) {
+  const started = performance.now();
+  const { rows: [row] } = await db.execute<{ remaining_ms: number | null }>(sql`
+    select case when isfinite(deadline) and deadline <= transaction_timestamp() + interval '2 seconds'
+      then (extract(epoch from deadline - clock_timestamp()) * 1000)::double precision end as remaining_ms
+    from (select nullif(current_setting('app.authorization_expires_at', true), '')::timestamptz as deadline) decision`);
+  // Include query and response transit in the elapsed time rather than extending the proof.
+  return started + (row?.remaining_ms ?? -Infinity);
+}
+
 export async function fenceConnection(db: DatabaseSession, org: string, workspace: string, proof: BindingConnection,
   permits: ReturnType<typeof connectionPolicy>) {
   if (!proof.connectionId) return true; // F05 synthetic bindings predate connections.

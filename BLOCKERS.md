@@ -1,5 +1,17 @@
 # Infrastructure blockers
 
+## B-010 · Windows PowerShell full-run test summary decoding
+
+| Field | Detail |
+| --- | --- |
+| Current task | F06.1-C local acceptance |
+| Observed failure | `full-cb61655808fa4962b38a1bd23aa691d3/unit.log` recorded `Γä╣ tests 29`, `Γä╣ pass 29`, `Γä╣ fail 0`, `Γä╣ skipped 0` and `Γä╣ cancelled 0`. The full runner produced no later stage logs. |
+| Cause | Windows PowerShell decoded the UTF-8 Node summary from the pnpm subprocess with the console code page. The DEV-01 summary gate recognizes `ℹ` or TAP `#`, so it did not recognize the garbled prefix. |
+| Required external action | None. Use UTF-8 native output decoding for the resumed shell. Verify the retained counts against the source manifest and run the outstanding checks with the pinned tools. |
+| Security constraints | Keep the required count and skip checks, offline build settings and disposable loopback database boundaries. Keep local fixture credentials out of evidence. |
+| Verification | Original unit summary records 29 passes and zero failures, skips and cancellations. Current source matched all 15 snapshot paths before handoff edits. The resumed DEV-01 run recognized the integration and readiness summaries with UTF-8 console output. See the [checkpoint](F06.1-CHECKPOINT.md). |
+| Status | Resolved for F06.1-C verification. Legacy shells should set `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)` before invoking the workflow. |
+
 ## B-009 · F06.1-B interrupted temporary verification tools
 
 | Field | Detail |

@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { AccessMode, createJobWorkerStore, tenantContextFromAuthorization } from "../../packages/db/dist/index.js";
+import { waitFor } from "./outbox.mjs";
 
-export async function verifyConnections(t, { router, control, owner, scopes, workerEnv, runtime, reader, worker }) {
+export async function verifyConnections(t, { router, control, controlPeer, owner, scopes, sibling, workerEnv, runtime, reader, worker }) {
   const [scope, other] = scopes;
-  const enabled = router({ PROVIDER_SYNTHETIC_ENABLED: "1", DB_POOL_MAX: "3" });
+  const enabled = router({ PROVIDER_SYNTHETIC_ENABLED: "1", DB_POOL_MAX: "3", DB_STATEMENT_TIMEOUT_MS: "5000" });
   const disabled = router();
   const run = (fn, target = scope, mode = AccessMode.WRITE) => enabled.transactionForActor(target, mode, ({ connections }) => fn(connections));
   const create = () => run((c) => c.create("synthetic"));
-  const attach = async (connection, target = scope, resource = randomUUID()) => {
-    const { rows: [row] } = await control.query(`insert into webhook_directory.bindings
+  const attach = async (connection, target = scope, resource = randomUUID(), client = control) => {
+    const { rows: [row] } = await client.query(`insert into webhook_directory.bindings
       (provider,account_ref,resource_ref,organization_id,workspace_id,actor_id,connection_id,connection_revision,capabilities)
       values ('synthetic','f061',$1,$2,$3,$4,$5,$6,ARRAY['webhooks']) returning id`,
     [resource, target.organizationId, target.workspaceId, target.actorId, connection.id, connection.revision + 1]);
@@ -27,6 +29,29 @@ export async function verifyConnections(t, { router, control, owner, scopes, wor
   const shards = await store.refreshShards();
   await storeDisabled.refreshShards();
   const shard = shards.find(({ reference }) => reference === workerEnv.DB_SHARD_ENDPOINT_REFS.split(",")[0]);
+
+  async function authorizeAcrossExpiredLock(id, start) {
+    let decision;
+    await owner.query("begin");
+    try {
+      await owner.query("select set_config('app.organization_id',$1,true), set_config('app.workspace_id',$2,true)",
+        [scope.organizationId, scope.workspaceId]);
+      const locked = await owner.query("select id from tenant.provider_connections where id=$1 for update", [id]);
+      assert.equal(locked.rowCount, 1);
+      decision = start();
+      decision.catch(() => {});
+      await waitFor(async () => (await owner.query(`select exists(select 1 from pg_locks waiting
+        join pg_locks held using (locktype, transactionid)
+        where waiting.locktype = 'transactionid' and not waiting.granted and held.granted
+          and held.pid = pg_backend_pid()) as waiting`)).rows[0].waiting,
+      "authorization to wait on the connection row lock");
+      await delay(2100);
+    } finally {
+      await owner.query("rollback");
+      await decision?.catch(() => {});
+    }
+    return decision;
+  }
 
   await t.test("connection routines retain migrator ownership, fixed search paths and narrow execution grants", async () => {
     for (const [client, signature, expectedOwner, allowed] of [
@@ -75,6 +100,8 @@ export async function verifyConnections(t, { router, control, owner, scopes, wor
     await assert.rejects(disabled.transactionForActor(scope, AccessMode.WRITE, ({ connections }) =>
       connections.authorize(active.id, active.revision, "webhooks")), { category: "permission" });
     assert.equal(await run((c) => c.get(active.id), other), null);
+    assert.equal(await run((c) => c.get(active.id), sibling), null);
+    await assert.rejects(run((c) => c.authorize(active.id, 2, "webhooks"), sibling), { category: "permission" });
     await assert.rejects(run((c) => c.authorize(active.id, 2, "webhooks"), other), { category: "permission" });
     await assert.rejects(run((c) => c.get(active.id), scope, AccessMode.EVENTUAL_READ), { category: "permission" });
     await assert.rejects(enabled.transaction(tenantContextFromAuthorization(scope), AccessMode.WRITE,
@@ -154,6 +181,73 @@ export async function verifyConnections(t, { router, control, owner, scopes, wor
     await held;
     await revocation;
     await assert.rejects(authorize({ id: pending2.id, revision: 2 }), { category: "permission" });
+  });
+
+  await t.test("capability checks reject expired decisions without requiring a subsequent mutation", async () => {
+    const pending = await create();
+    await attach(pending);
+    const active = await activate(pending);
+    await assert.rejects(run(async (c) => {
+      await new Promise((resolve) => setTimeout(resolve, 2100));
+      await c.authorize(active.id, active.revision, "webhooks");
+    }), { category: "permission" });
+  });
+
+  await t.test("workspace capability authorization expires while waiting for a connection row lock", async () => {
+    const pending = await create();
+    await attach(pending);
+    const active = await activate(pending);
+    await assert.rejects(authorizeAcrossExpiredLock(active.id, () => authorize(active)), { category: "permission" });
+    assert.deepEqual(await authorize(active), { id: active.id, revision: active.revision, capability: "webhooks" });
+  });
+
+  await t.test("independent concurrent ownership claims reserve exactly one original workspace", async () => {
+    const first = await create();
+    const second = await run((c) => c.create("synthetic"), other);
+    const resource = randomUUID();
+    const results = await Promise.allSettled([
+      attach(first, scope, resource, control), attach(second, other, resource, controlPeer),
+    ]);
+    assert.equal(results.filter(({ status }) => status === "fulfilled").length, 1);
+    assert.equal(results.find(({ status }) => status === "rejected").reason.code, "23505");
+    const winner = results.findIndex(({ status }) => status === "fulfilled");
+    const { rows: [reservation] } = await control.query(
+      "select organization_id,workspace_id,connection_id from webhook_directory.bindings where provider='synthetic' and account_ref='f061' and resource_ref=$1", [resource]);
+    assert.deepEqual(reservation, { organization_id: [scope, other][winner].organizationId,
+      workspace_id: [scope, other][winner].workspaceId, connection_id: [first, second][winner].id });
+  });
+
+  await t.test("expired and error states deny retained capabilities and stale reactivation", async () => {
+    for (const state of ["expired", "error"]) {
+      const pending = await create();
+      const binding = await attach(pending);
+      const active = await activate(pending);
+      const inactive = await run((c) => c.transition(active.id, active.revision, "active", state));
+      await assert.rejects(authorize(active), { category: "permission" });
+      await assert.rejects(authorize(inactive), { category: "permission" });
+      await assert.rejects(receive(binding), { category: "permission" });
+      const retried = await run((c) => c.transition(inactive.id, inactive.revision, state, "pending"));
+      await assert.rejects(activate(retried), { category: "permission" });
+    }
+  });
+
+  await t.test("worker execution authorization expires while waiting for a connection row lock", async () => {
+    const pending = await create();
+    const binding = await attach(pending);
+    const active = await activate(pending);
+    await receive(binding);
+    const event = (await store.outbox.due(shard, 100)).find(({ payload }) => payload.bindingId === binding.id);
+    assert.ok(event);
+    const waitingStore = createJobWorkerStore({ ...workerEnv, PROVIDER_SYNTHETIC_ENABLED: "1", DB_STATEMENT_TIMEOUT_MS: "5000" });
+    try {
+      await waitingStore.refreshShards();
+      assert.equal(await authorizeAcrossExpiredLock(active.id, () => waitingStore.authorize(shard, event)), "denied");
+      assert.equal(await waitingStore.authorize(shard, event), "allowed");
+    } finally {
+      await waitingStore.close();
+      await run((c) => c.transition(active.id, active.revision, "active", "revoked"));
+      await store.outbox.resolve(shard, event, "dispatch", 100, 100);
+    }
   });
 
   await t.test("linked webhook ingress, dispatch, renewal and settlement consult tenant connection", async () => {
