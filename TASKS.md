@@ -26,7 +26,7 @@
     - [x] F06.2-A Internal versioned credential cipher, validated injected key ring, authenticated connection scope and synthetic regression coverage. See the [checkpoint](F06.1-CHECKPOINT.md).
     - [x] F06.2-B Tenant-primary encrypted credential storage, scoped actor authorization, revision and expiry fences, migration and concurrency checks verified locally. See the [checkpoint](F06.1-CHECKPOINT.md).
     - [x] F06.2-C Actor-scoped key rotation, authenticated revision checks, atomic lifecycle cleanup and retirement prerequisites verified locally. See the [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-c-credential-rotation-and-lifecycle).
-    - [ ] F06.2-D Review the credential-use boundary and recovery reconciliation using the [handoff](docs/F06.2-HANDOFF.md#f062-d-handoff).
+    - [ ] F06.2-D Maintainer review and focused verification passed. Full acceptance awaits authorization. See the [review checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-d-maintainer-security-review) and resolved local shutdown blocker [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql).
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

@@ -8,7 +8,7 @@ import type { authorizeBoundConnection } from "./workspace-connections.ts";
 
 type BoundConnection = Awaited<ReturnType<typeof authorizeBoundConnection>>;
 type CredentialTransaction = <T>(scope: WorkspaceScope, id: string, connectionRevision: number,
-  run: (db: DatabaseSession, scope: WorkspaceScope, connection: BoundConnection) => Promise<T>, minimumSchema?: number) => Promise<T>;
+  run: (db: DatabaseSession, scope: WorkspaceScope, connection: BoundConnection) => Promise<T>) => Promise<T>;
 
 type Target = {
   connectionId: string;
@@ -26,7 +26,7 @@ function credentialContext(scope: WorkspaceScope, connection: BoundConnection) {
 }
 
 export function createCredentialRepository(cipher: ReturnType<typeof createCredentialCipher>, transact: CredentialTransaction) {
-  async function selectCredential(scope: WorkspaceScope, target: Target, minimumSchema?: number) {
+  async function selectCredential(scope: WorkspaceScope, target: Target) {
     const { connectionId, connectionRevision, credentialRevision } = target;
     if (!Number.isSafeInteger(credentialRevision) || credentialRevision < 1 || credentialRevision > maxRevision) {
       throw failure("constraint");
@@ -39,7 +39,7 @@ export function createCredentialRepository(cipher: ReturnType<typeof createCrede
       if (!row || !Number.isFinite(row.remaining_ms)) throw failure("permission");
       const deadline = Math.min(await connectionDecisionDeadline(db), started + row.remaining_ms);
       return { context: credentialContext(authorized, connection), row, deadline };
-    }, minimumSchema);
+    });
   }
 
   function authenticate(selected: Awaited<ReturnType<typeof selectCredential>>, target: Target) {
@@ -92,7 +92,7 @@ export function createCredentialRepository(cipher: ReturnType<typeof createCrede
       // Keep the same scope and revisions through both independently authorized transactions.
       scope = { ...scope };
       target = { ...target };
-      const selected = await selectCredential(scope, target, 10);
+      const selected = await selectCredential(scope, target);
       const payload = authenticate(selected, target);
       let envelope: ReturnType<typeof cipher.encrypt>;
       try {
@@ -108,7 +108,7 @@ export function createCredentialRepository(cipher: ReturnType<typeof createCrede
         await db.execute(sql`select tenant.rotate_provider_credential(${connection.id}::uuid, ${connection.bindingId}::uuid,
           ${connection.revision}::integer, ${target.credentialRevision}::integer, ${selected.row.expires_at_ms}::bigint,
           ${JSON.stringify(selected.row.envelope)}::jsonb, ${JSON.stringify(envelope)}::jsonb)`);
-      }, 10);
+      });
       return "rotated";
     },
 

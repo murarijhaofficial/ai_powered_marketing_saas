@@ -87,6 +87,25 @@ export async function verifyCredentials(t, { router, control, owner, scopes, sib
       where not l.granted and pg_backend_pid() = any(pg_blocking_pids(l.pid))) as waiting`)).rows[0].waiting, label);
   }
 
+  await t.test("F06.2-D credential operations require the lifecycle migration", async () => {
+    const { target } = await historical();
+    const { rows: [version] } = await owner.query(
+      "delete from tenant_meta.migration_history where version=10 returning version, name, checksum, applied_at");
+    assert.equal(version?.version, 10);
+    try {
+      const metadataOnly = await metadata((c) => c.get(target.connectionId));
+      assert.equal(metadataOnly.id, target.connectionId);
+      const missingLifecycle = { category: "schema_version" };
+      await assert.rejects(store.withCredential(scope, target, never), missingLifecycle);
+      await assert.rejects(store.write(scope, target, expires(), replacement), missingLifecycle);
+      await assert.rejects(rotating.rotate(scope, target), missingLifecycle);
+    } finally {
+      await owner.query("insert into tenant_meta.migration_history (version, name, checksum, applied_at) values ($1,$2,$3,$4)",
+        [version.version, version.name, version.checksum, version.applied_at]);
+    }
+    await read(target);
+  });
+
   await t.test("F06.2-B persists encrypted scope-bound data and grants only narrow routines", async () => {
     const { target, binding } = await connection();
     const credentialRevision = await store.write(scope, target, expires(), synthetic);

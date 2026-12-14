@@ -180,10 +180,10 @@ function createTenantServices(env: NodeJS.ProcessEnv) {
   }
 
   function credentialTransaction<T>(target: WorkspaceScope, id: string, revision: number,
-    run: (db: DatabaseSession, scope: WorkspaceScope, connection: Awaited<ReturnType<typeof authorizeBoundConnection>>) => Promise<T>,
-    minimumSchema = 9) {
+    run: (db: DatabaseSession, scope: WorkspaceScope, connection: Awaited<ReturnType<typeof authorizeBoundConnection>>) => Promise<T>) {
     return runTransaction({ workspace: target }, AccessMode.WRITE, async (_repos, db, schema, _route, context) => {
-      if (schema < minimumSchema) throw failure("schema_version");
+      // Credential writes and reads require atomic cleanup on connection lifecycle changes.
+      if (schema < 10) throw failure("schema_version");
       const scope = authorizedScope(context);
       const connection = await authorizeBoundConnection(db, scope.organizationId, scope.workspaceId, id, revision, "webhooks",
         (connectionId) => connectionProof(directory, connectionId, scope.actorId, scope.organizationId, scope.workspaceId), permitsConnection);

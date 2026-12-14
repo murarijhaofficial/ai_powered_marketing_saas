@@ -1,5 +1,17 @@
 # Infrastructure blockers
 
+## B-011 · Sandbox process inspection for disposable PostgreSQL
+
+| Field | Detail |
+| --- | --- |
+| Task | F06.2-D focused local verification |
+| Observed failure | DEV-01 `Stop` returned `Access denied` during Windows process inspection. The escalated shell could not read the private disposable test directory marker. |
+| Cause | The sandbox restricted process inspection. The alternate shell lacked access to the private fixture directory. |
+| Required external action | None for this run. |
+| Security constraints | Limit shutdown to the verified disposable loopback primary on port 55481. Use the private fixture secret file to verify its data directory and role before shutdown. |
+| Verification | DEV-01 `database-health` verified the loopback primary. Pinned `pg_ctl stop -m fast -w` succeeded. `pg_ctl status` reported `no server running`, the PID file was absent and the server log confirmed shutdown. |
+| Status | Resolved for this fixture. See the [review checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-d-maintainer-security-review). |
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |

@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-14 · F06.2-D maintainer security review
+
+- Reviewed clean `f04/workspace-shell` baseline `896c3f51a24937a97b0017554696da64b3cb843f` against accepted F06.1. The actor store requires tenant schema 10 for all credential operations so work cannot begin before lifecycle cleanup is installed. See [D-022](DECISIONS.md#d-022--require-the-lifecycle-migration-for-credential-access).
+- Focused lint, package compilation, database typecheck and PostgreSQL passed. TAP recorded **3/3**, zero failures, skips or cancellations. All 21 migration hashes match. The disposable primary stopped after [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql). The [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-d-maintainer-security-review) records paths, evidence, residual risks and prerequisites.
+- Next action after separate authorization is the checkpoint's DEV-01 `Full` command with the physical standby. F06.2 acceptance and hosted release gates remain open.
+
 ## 2026-12-14 · F06.2-C key rotation and credential lifecycle
 
 - Started clean on `f04/workspace-shell` at `483d412dc6464c14d4ff864f8370b5eafb0f4213`. Implemented actor-scoped single-credential rotation, authenticated envelope compare-and-swap, and tenant lifecycle cleanup. The key retirement and recovery prerequisites are in [D-021](DECISIONS.md#d-021--preserve-the-credential-revision-during-key-rotation) and the [handoff](docs/F06.2-HANDOFF.md#f062-c-rotation-and-lifecycle).

@@ -1,5 +1,13 @@
 # Decisions
 
+## D-022 · Require the lifecycle migration for credential access
+
+- **Date** 2026-12-14
+- **Status** Verified in focused local review
+- **Task** F06.2-D
+
+Gate all actor credential operations on tenant schema 10. Schema 9 supports encrypted storage but permits lifecycle changes without credential deletion. Keep the existing metadata schema gate during upgrade. [F06.2-D review](F06.1-CHECKPOINT.md#2026-12-14--f062-d-maintainer-security-review)
+
 ## D-021 · Preserve the credential revision during key rotation
 
 - **Date** 2026-12-14
