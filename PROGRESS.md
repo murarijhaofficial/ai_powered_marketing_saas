@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-14 · F06.2-D migration history unit-test correction
+
+- From `f04/workspace-shell` at `1ec141c81da04969342def3c3f0b6e9fed83dbed`, corrected `tests/unit/database.test.mjs` to expect tenant migration versions 1–10. The test also verified control versions 1–11. Migration SQL and validation code were untouched.
+- DEV-01 focused package build and the database unit file passed **6/6**, with zero failures, skips or cancellations. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-d-migration-history-unit-test-correction) for the run and next action. F06.2 full acceptance remains open.
+
 ## 2026-12-14 · F06.2-D maintainer security review
 
 - Reviewed clean `f04/workspace-shell` baseline `896c3f51a24937a97b0017554696da64b3cb843f` against accepted F06.1. The actor store requires tenant schema 10 for all credential operations so work cannot begin before lifecycle cleanup is installed. See [D-022](DECISIONS.md#d-022--require-the-lifecycle-migration-for-credential-access).
