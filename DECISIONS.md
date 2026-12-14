@@ -1,5 +1,13 @@
 # Decisions
 
+## D-019 · Bind credential envelopes to the stable tenant connection identity
+
+- **Date** 2026-12-14
+- **Status** Accepted for the local F06.2-A foundation
+- **Task** F06.2-A
+
+Use a versioned AES-256-GCM envelope with an explicit active key ID and configured historical decryption keys. Authenticate the format, algorithm, key ID, organization, workspace, connection, provider and credential purpose. Organization is the stable tenant identity and the routing reference can change. The internal cipher requires a server-owned context and does not grant access to credentials. F06.2-B must enforce authorization, current credential version and expiry at the use boundary and preserve the F06.1 mutation fences. See the [credential handoff](docs/F06.2-HANDOFF.md).
+
 ## D-018 · Enforce the provider decision deadline after lock waits
 
 - **Date** 2026-12-14

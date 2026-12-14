@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-14 · F06.2-A credential encryption foundation
+
+- Started on `f04/workspace-shell` at `434e96b526a2b0969be6a9383a40102f8b20116c`. Added the private versioned credential cipher and synthetic tests. The scope, format, key authority boundary and follow-up work are in [D-019](DECISIONS.md#d-019--bind-credential-envelopes-to-the-stable-tenant-connection-identity) and the [F06.2-B handoff](docs/F06.2-HANDOFF.md#f062-b-handoff).
+- Focused lint, package compilation, database package typecheck and 12/12 unit tests passed with zero failures or skips. All 19 migration hashes match accepted F06.1. Changed paths and exact logs are in the [checkpoint](F06.1-CHECKPOINT.md). Credential storage and operational key lifecycle remain pending. Next action is review of the checkpoint and the proposed F06.2-B storage and authorization design.
+
 ## 2026-12-14 · DEV-01.1 Windows test reporter verification
 
 - Started `f04/workspace-shell` at accepted F06.1-C `fd474815a1f42775b96912e194de8f345692a937`. Updated `scripts/dev.ps1`, added `scripts/dev-test-output.ps1`, made the test commands in `package.json` emit TAP, and added `tests/workflow/dev-test-output.test.ps1`. Updated the local development guide and handoff records. No product source, dependency or migration changes.
