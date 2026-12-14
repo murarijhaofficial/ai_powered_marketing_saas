@@ -51,6 +51,16 @@ Choose only the affected lint paths, workspace package and test files. Use `-Tes
 
 The summary gives exit codes, test counts, skips and log paths. Inspect the useful error section before expanding a log. A focused PostgreSQL run without `-Standby` may report replica coverage as skipped. The script clears inherited database settings and constructs its test endpoints from healthy disposable clusters.
 
+Test commands explicitly use TAP. Its summary fields are ASCII, and the logger decodes native output as UTF-8 for the duration of each command before restoring the caller's console encoding. The workflow rejects incomplete or inconsistent results, nonzero exits, failed or cancelled tests, and runs with no passing test. A named run must include an actual passing test even when Node reports passing file wrappers for files with no matching tests. The existing focused PostgreSQL skip allowance applies only without `-Standby`.
+
+To check the reporter and result gate without starting PostgreSQL, run the regression with the pinned Node executable. Pass the corresponding paths if using a different persistent toolchain parent.
+
+```powershell
+& .\tests\workflow\dev-test-output.test.ps1 `
+    -Node 'U:\marketing-saas-tools\node\package\bin\node.exe' `
+    -LogFolder 'U:\marketing-saas-test-env\logs\dev-01.1'
+```
+
 ## Full milestone acceptance
 
 ```powershell

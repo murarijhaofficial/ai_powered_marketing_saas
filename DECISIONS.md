@@ -16,6 +16,8 @@ Provider capability authorization keeps the earlier of the workspace route decis
 
 Keep the pinned Windows toolchain, loopback-only fixtures, verbose logs and verified recovery overlays outside the checkout. Preserve the installed dependency tree during verification. Run targeted checks during implementation and sequential full checks at milestone acceptance, with physical standby and migration integrity evidence. Resume from the latest applicable evidence and retain the original acceptance gates. See the [Windows workflow](docs/LOCAL-DEVELOPMENT.md).
 
+DEV-01.1 uses Node TAP for workflow result validation and scopes UTF-8 decoding to native log capture. A focused name filter requires an actual passing test, since Node can report an unmatched file as a passing wrapper. See [B-010](BLOCKERS.md#b-010--windows-powershell-full-run-test-summary-decoding).
+
 ## D-016 · Keep connection metadata on tenant primaries and resource ownership on the control primary
 
 - **Date** 2026-12-12

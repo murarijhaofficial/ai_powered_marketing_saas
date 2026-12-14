@@ -54,36 +54,7 @@ $marker = Join-Path $testRoot 'marketing-disposable-v1'
 $primaryPort = 55481
 $standbyPort = 55482
 
-function Invoke-Logged {
-    param([string]$Label, [string]$Executable, [string[]]$Arguments, [string]$LogFolder,
-        [switch]$RequireTests, [switch]$AllowSkips, [string[]]$FilteredFiles)
-    New-Item -ItemType Directory -Path $LogFolder -Force | Out-Null
-    $logFile = Join-Path $LogFolder "$Label.log"
-    $counts = @{ tests = 0; pass = 0; fail = 0; skipped = 0; cancelled = 0; fileOnly = 0 }
-    $ErrorActionPreference = 'Continue'
-    & $Executable @Arguments 2>&1 | ForEach-Object {
-        $line = $_.ToString()
-        if ($script:fixturePassword) { $line = $line.Replace($script:fixturePassword, '[redacted]') }
-        if ($line -match '(?:postgres(?:ql)?://|PGPASSWORD=|primary_conninfo)') { $line = '[redacted database connection detail]' }
-        if ($line -match '^(?:#|\u2139)\s+(tests|pass|fail|skipped|cancelled)\s+(\d+)\s*$') {
-            $counts[$Matches[1]] += [int]$Matches[2]
-        }
-        # Node reports a successful file entry when a name pattern matches no test in that file.
-        if ($FilteredFiles -and $line -match '^\u2714 (.+) \([0-9.]+ms\)$' -and
-            $FilteredFiles -contains $Matches[1].Replace('\', '/')) { $counts.fileOnly++ }
-        $line
-    } | Set-Content -LiteralPath $logFile -Encoding UTF8 -ErrorAction Stop
-    $exitCode = $LASTEXITCODE
-    $seenTests = $counts.tests -gt 0
-    $summary = if ($seenTests) { " tests=$($counts.tests) pass=$($counts.pass) fail=$($counts.fail) skip=$($counts.skipped) cancelled=$($counts.cancelled)" } else { '' }
-    if ($FilteredFiles) { $summary += " fileOnly=$($counts.fileOnly)" }
-    Write-Host "$Label exit=$exitCode$summary log=$logFile"
-    if ($exitCode -ne 0) { throw "$Label failed. See $logFile." }
-    if ($RequireTests -and (!$seenTests -or $counts.pass -le $counts.fileOnly -or $counts.cancelled -or $counts.fail -or
-        ($counts.skipped -and !$AllowSkips))) {
-        throw "$Label did not meet its test count or skip requirements. See $logFile."
-    }
-}
+. (Join-Path $PSScriptRoot 'dev-test-output.ps1')
 
 function Test-Toolchain {
     foreach ($file in $node, $pnpm, $postgres, $pgCtl, $initDb) {
@@ -282,7 +253,7 @@ function Invoke-Verification {
         Invoke-Logged unit $pnpm @('run', 'test:unit') $run -RequireTests
         Invoke-Logged integration $pnpm @('run', 'test:integration') $run -RequireTests
         Set-TestDatabaseUrls -RequireStandby
-        try { Invoke-Logged postgres $node @('--test', '--test-concurrency=1', 'tests/postgres/*.test.mjs') $run -RequireTests }
+        try { Invoke-Logged postgres $node @('--test', '--test-reporter=tap', '--test-concurrency=1', 'tests/postgres/*.test.mjs') $run -RequireTests }
         finally { Remove-Item Env:TEST_DATABASE_URL, Env:TEST_DATABASE_REPLICA_URL -ErrorAction SilentlyContinue }
         Invoke-Logged build $pnpm @('run', 'build') $run
         Invoke-Logged smoke $pnpm @('run', 'test:smoke') $run -RequireTests
@@ -295,7 +266,7 @@ function Invoke-Verification {
         Invoke-Logged build-packages $pnpm @('run', 'build:packages') $run
     }
     if ($Package) { Invoke-Logged typecheck $pnpm @('--filter', $Package, '--fail-if-no-match', 'typecheck') $run }
-    $testOptions = @('--test', '--test-concurrency=1', '--test-reporter=spec')
+    $testOptions = @('--test', '--test-concurrency=1', '--test-reporter=tap')
     if ($TestName) { $testOptions += @('--test-name-pattern', $TestName) }
     foreach ($kind in 'unit', 'integration', 'postgres') {
         $selected = @($files -like "tests/$kind/*")

@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-14 · DEV-01.1 Windows test reporter verification
+
+- Started `f04/workspace-shell` at accepted F06.1-C `fd474815a1f42775b96912e194de8f345692a937`. Updated `scripts/dev.ps1`, added `scripts/dev-test-output.ps1`, made the test commands in `package.json` emit TAP, and added `tests/workflow/dev-test-output.test.ps1`. Updated the local development guide and handoff records. No product source, dependency or migration changes.
+- Pinned Windows PowerShell unit verification passed **29/29**, named Focused passed **1/1**, and reporter regressions passed **17/17**. [B-010](BLOCKERS.md#b-010--windows-powershell-full-run-test-summary-decoding) is resolved in the workflow. Full product acceptance was outside this verification. See the [compact checkpoint](F06.1-CHECKPOINT.md) for logs. Next action is maintainer review of the separate local DEV-01.1 commit.
+
 ## 2026-12-14 · F06.1-C local milestone acceptance
 
 - Accepted on `f04/workspace-shell` from DEV-01 `550772fe32cfc54d1726c0f6f9a3c56c5eeab428`. Checked all 15 original overlay paths against the existing source snapshot and reused applicable passing work. Final source and dependencies match the verified revision. The only subsequent edits were acceptance records and the F06.2 handoff.

@@ -12,12 +12,12 @@
     "build:packages": "pnpm -r --filter \"./packages/*\" --fail-if-no-match build",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "pnpm run build:packages && pnpm -r typecheck",
-    "test:unit": "pnpm run build:packages && node --test \"tests/unit/*.test.mjs\"",
-    "test:integration": "pnpm --filter @marketing/api... --filter @marketing/worker... build && node --test \"tests/integration/*.test.mjs\"",
+    "test:unit": "pnpm run build:packages && node --test --test-reporter=tap \"tests/unit/*.test.mjs\"",
+    "test:integration": "pnpm --filter @marketing/api... --filter @marketing/worker... build && node --test --test-reporter=tap \"tests/integration/*.test.mjs\"",
     "test": "pnpm run test:unit && pnpm run test:integration",
     "build": "pnpm -r build",
-    "test:smoke": "node --test \"tests/smoke/*.test.mjs\"",
-    "test:postgres": "node --test --test-concurrency=1 \"tests/postgres/*.test.mjs\"",
+    "test:smoke": "node --test --test-reporter=tap \"tests/smoke/*.test.mjs\"",
+    "test:postgres": "node --test --test-reporter=tap --test-concurrency=1 \"tests/postgres/*.test.mjs\"",
     "db:migrate": "pnpm --filter @marketing/db... build && node packages/db/dist/migrate-cli.js"
   },
   "devDependencies": {
