@@ -27,7 +27,9 @@
     - [x] F06.2-B Tenant-primary encrypted credential storage, scoped actor authorization, revision and expiry fences, migration and concurrency checks verified locally. See the [checkpoint](F06.1-CHECKPOINT.md).
     - [x] F06.2-C Actor-scoped key rotation, authenticated revision checks, atomic lifecycle cleanup and retirement prerequisites verified locally. See the [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-c-credential-rotation-and-lifecycle).
     - [x] F06.2-D Maintainer review and full local acceptance passed, including the tenant schema gate, physical standby, migration integrity and the applicable CI dependency audit. See the [acceptance checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-final-local-acceptance).
-  - [ ] F06.3 Secure OAuth framework. Review the proposed synthetic-only checkpoints and security boundaries before implementation. [F06.3 handoff](docs/F06.2-HANDOFF.md#f063-secure-oauth-framework-handoff)
+  - [ ] F06.3 Secure OAuth framework. [F06.3 handoff](docs/F06.2-HANDOFF.md#f063-secure-oauth-framework-handoff)
+    - [x] F06.3-A Provider-neutral, session-bound OAuth intents and protected PKCE, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state)
+    - [ ] F06.3-B Authenticated synthetic start and callback. [Implementation handoff](docs/F06.2-HANDOFF.md#f063-b-implementation-handoff)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

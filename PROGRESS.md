@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-14 · F06.3-A OAuth transaction state
+
+- Implemented the internal control-primary OAuth transaction store and control migration 0012 on `f04/workspace-shell` from `d41ba8075d7447185e819f81062a258c8952844f`. Changed the store, schema gate, migration history unit assertion, synthetic PostgreSQL tests and handoff records.
+- Focused lint, service dependency build, DB typecheck, unit **6/6** and PostgreSQL **7/7** passed. All **21** prior migration hashes match. The [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state) records the exact tested source fingerprint, migration hash and logs. [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) was worked around with a verified disposable loopback primary.
+- F06.3-A is complete locally. Next action is review of the local commit, then the [F06.3-B synthetic start and callback](docs/F06.2-HANDOFF.md#f063-b-implementation-handoff). Full F06.3 acceptance and hosted release gates remain open.
+
 ## 2026-12-14 · F06.2 final local acceptance
 
 - Reviewed the saved DEV-01.1 full run for the clean `f04/workspace-shell` checkout at `417a4baa9eecd7be9f8541ee4179425ecdb077bf`. Unit **37/37**, HTTP integration **19/19**, PostgreSQL **49/49** and production smoke **1/1** passed. Total **106/106**, with zero failures, skips, cancellations or todos. Lint, typecheck and production build passed. Verified physical standby streaming and clean shutdown of both disposable servers.

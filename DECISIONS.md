@@ -1,5 +1,12 @@
 # Decisions
 
+## D-024 · Keep pending OAuth intents on the control primary
+
+- **Date** 2026-12-14
+- **Task** F06.3-A
+
+Commit session-bound intent transitions and redacted audit events together on the control primary. Bind each intent to the initiating actor, workspace write authorization, route epoch and exact provider configuration. Use a five-minute maximum lifetime, a SHA-256 state digest and a dedicated AES-256-GCM key for S256 verifier material. Strip the verifier envelope on claim or cancellation. Use a fresh intent after ambiguous claims, retention expiry or key loss. Keep the intent UUID as the correlation for a new connection. Tenant connection ownership, external resource reservations and credential writes retain their existing authorization boundaries. [F06.3-B handoff](docs/F06.2-HANDOFF.md#f063-b-implementation-handoff)
+
 ## D-023 · Keep credential consumption and recovery behind explicit authorization boundaries
 
 - **Date** 2026-12-14

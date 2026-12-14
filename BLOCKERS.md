@@ -12,6 +12,8 @@
 | Verification | DEV-01 `database-health` verified the focused loopback primary. Pinned `pg_ctl stop -m fast -w` succeeded, `pg_ctl status` reported `no server running`, and the PID file and server log confirmed shutdown. At full acceptance both stop logs recorded success, both server logs recorded shutdown and both PID files were absent. |
 | Status | Resolved for the focused and full local fixtures. Hosted verification remains tracked under B-002 and B-003. [Final checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-final-local-acceptance) |
 
+F06.3-A encountered `Test-Path : Access is denied` on the existing private fixture marker and `Get-CimInstance : Access denied` (HRESULT `0x80041003`) during inspection. It reused the permanent tools with a new private disposable directory and verified the loopback server's configured directory and role with the existing database health check after validating the PID file and executable. No external action is required for that run. [F06.3-A checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state)
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |
