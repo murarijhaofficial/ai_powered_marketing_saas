@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { AccessMode } from "../../packages/db/dist/index.js";
+import { createCredentialCipher } from "../../packages/db/dist/credential-encryption.js";
 import { createProviderCredentialStore } from "../../packages/db/dist/router.js";
 import { waitFor } from "./outbox.mjs";
 
@@ -9,8 +10,13 @@ export async function verifyCredentials(t, { router, control, owner, scopes, sib
   const [scope, other] = scopes;
   const key = { id: "synthetic_v1", key: randomBytes(32).toString("base64url") };
   const store = createProviderCredentialStore(env, { activeKeyId: key.id, keys: [key] });
+  const active = { id: "synthetic_v2", key: randomBytes(32).toString("base64url") };
+  const rotating = createProviderCredentialStore(env, { activeKeyId: active.id, keys: [active, key] });
+  const activeOnly = createProviderCredentialStore(env, { activeKeyId: active.id, keys: [active] });
   const enabled = router({ PROVIDER_SYNTHETIC_ENABLED: "1" });
   t.after(() => store.close());
+  t.after(() => rotating.close());
+  t.after(() => activeOnly.close());
   const metadata = (run) => enabled.transactionForActor(scope, AccessMode.WRITE, ({ connections }) => run(connections));
   const deny = { category: "permission" };
   const synthetic = Buffer.from("synthetic-provider-credential");
@@ -43,17 +49,43 @@ export async function verifyCredentials(t, { router, control, owner, scopes, sib
     }
   }
 
-  async function read(target, expected = synthetic) {
+  async function read(target, expected = synthetic, readerStore = store) {
     let borrowed;
-    assert.equal(await store.withCredential(scope, target, (bytes) => {
-      assert.deepEqual(bytes, expected);
+    assert.equal(await readerStore.withCredential(scope, target, (bytes) => {
+      assert.ok(bytes.equals(expected));
       borrowed = bytes;
     }), undefined);
-    assert.deepEqual(borrowed, Buffer.alloc(expected.length));
+    assert.ok(borrowed.equals(Buffer.alloc(expected.length)));
   }
 
   const stored = (target) => scoped(owner, async () => (await owner.query(
-    "select key_id, envelope, revision from tenant.provider_credentials where connection_id=$1", [target.connectionId])).rows[0]);
+    "select key_id, envelope, revision, expires_at_ms from tenant.provider_credentials where connection_id=$1", [target.connectionId])).rows[0]);
+  const rotationSql = "select tenant.rotate_provider_credential($1,$2,$3,$4,$5,$6,$7)";
+  const lease = (client) => client.query(
+    "select set_config('app.authorization_expires_at',(transaction_timestamp()+interval '2 seconds')::text,true)");
+
+  async function historical() {
+    const { target, binding } = await connection();
+    return { binding, target: { ...target, credentialRevision: await store.write(scope, target, expires(), synthetic) } };
+  }
+
+  function candidate(target, row, revision = target.credentialRevision, secret = synthetic) {
+    const cipher = createCredentialCipher({ activeKeyId: active.id, keys: [active] });
+    const bytes = Buffer.alloc(16 + secret.length);
+    try {
+      bytes.writeUInt32BE(target.connectionRevision);
+      bytes.writeUInt32BE(revision, 4);
+      bytes.writeBigUInt64BE(BigInt(row.expires_at_ms), 8);
+      secret.copy(bytes, 16);
+      return cipher.encrypt({ organizationId: scope.organizationId, workspaceId: scope.workspaceId,
+        connectionId: target.connectionId, provider: "synthetic", purpose: "access_token" }, bytes);
+    } finally { bytes.fill(0); }
+  }
+
+  function blocked(label) {
+    return waitFor(async () => (await owner.query(`select exists (select 1 from pg_locks l
+      where not l.granted and pg_backend_pid() = any(pg_blocking_pids(l.pid))) as waiting`)).rows[0].waiting, label);
+  }
 
   await t.test("F06.2-B persists encrypted scope-bound data and grants only narrow routines", async () => {
     const { target, binding } = await connection();
@@ -80,7 +112,8 @@ export async function verifyCredentials(t, { router, control, owner, scopes, sib
       await assert.rejects(client.query("select envelope from tenant.provider_credentials"), { code: "42501" });
     }
     for (const signature of ["read_provider_credential(uuid,uuid,integer,integer)",
-      "write_provider_credential(uuid,uuid,integer,integer,bigint,jsonb)"]) {
+      "write_provider_credential(uuid,uuid,integer,integer,bigint,jsonb)",
+      "rotate_provider_credential(uuid,uuid,integer,integer,bigint,jsonb,jsonb)"]) {
       const { rows } = await owner.query(`select p.prosecdef, p.proconfig, r.rolsuper, r.rolbypassrls,
         pg_get_userbyid(a.grantee) as grantee, a.privilege_type from pg_proc p join pg_roles r on r.oid=p.proowner
         cross join lateral aclexplode(p.proacl) a where p.oid=('tenant.' || $1)::regprocedure`, [signature]);
@@ -91,9 +124,11 @@ export async function verifyCredentials(t, { router, control, owner, scopes, sib
     const directRead = "select * from tenant.read_provider_credential($1,$2,2,1)";
     for (const client of [reader, worker, runtime]) {
       await assert.rejects(client.query(directRead, [target.connectionId, binding]), { code: "42501" });
+      await assert.rejects(client.query(rotationSql, [target.connectionId, binding, 2, 1, expires(), null, null]), { code: "42501" });
     }
     await assert.rejects(scoped(runtime, () => runtime.query(directRead, [target.connectionId, binding])), { code: "42501" });
     assert.equal("withCredential" in enabled, false);
+    assert.equal("rotate" in enabled, false);
   });
 
   await t.test("F06.2-B denies cross-scope, non-owner, control-revoked and disconnected access", async () => {
@@ -113,10 +148,123 @@ export async function verifyCredentials(t, { router, control, owner, scopes, sib
     await assert.rejects(store.withCredential(scope, current, never), deny);
     await assert.rejects(store.write(scope, current, expires(), replacement), deny);
     await metadata((c) => c.transition(target.connectionId, 2, "active", "revoked"));
+    assert.equal(await stored(target), undefined);
     await assert.rejects(store.withCredential(scope, { ...current, connectionRevision: 3 }, never), deny);
     await metadata((c) => c.transition(target.connectionId, 3, "revoked", "disconnected"));
     await assert.rejects(store.withCredential(scope, { ...current, connectionRevision: 4 }, never), deny);
     await assert.rejects(store.write(scope, { ...current, connectionRevision: 4 }, expires(), replacement), deny);
+  });
+
+  await t.test("F06.2-C resumes per credential, authenticates current envelopes and preserves bindings", async () => {
+    const { target } = await historical();
+    const { target: next } = await historical();
+    const before = await stored(target);
+    const nextBefore = await stored(next);
+    await assert.rejects(activeOnly.rotate(scope, target), deny);
+    await assert.rejects(rotating.rotate(other, target), deny);
+    const firstPass = createProviderCredentialStore(env, { activeKeyId: active.id, keys: [active, key] });
+    try {
+      assert.equal(await firstPass.rotate(scope, target), "rotated");
+    } finally {
+      await firstPass.close();
+    }
+    const after = await stored(target);
+    assert.equal(after.revision, before.revision);
+    assert.equal(after.expires_at_ms, before.expires_at_ms);
+    assert.equal(after.key_id, active.id);
+    assert.equal(after.envelope.nonce === before.envelope.nonce, false);
+    await read(target, synthetic, activeOnly);
+    assert.equal((await stored(next)).key_id, key.id);
+    assert.equal(await activeOnly.rotate(scope, target), "current");
+    assert.equal((await stored(target)).envelope.nonce === after.envelope.nonce, true);
+    const tag = Buffer.from(nextBefore.envelope.tag, "base64url");
+    tag[0] ^= 1;
+    const tampered = { ...nextBefore.envelope, tag: tag.toString("base64url") };
+    const setEnvelope = (id, envelope) => scoped(owner, () => owner.query(
+      "update tenant.provider_credentials set envelope=$2 where connection_id=$1", [id, envelope]));
+    await setEnvelope(next.connectionId, tampered);
+    await assert.rejects(rotating.rotate(scope, next), deny);
+    await setEnvelope(target.connectionId, { ...tampered, keyId: active.id });
+    await assert.rejects(rotating.rotate(scope, target), deny);
+    await setEnvelope(next.connectionId, nextBefore.envelope);
+    assert.equal(await rotating.rotate(scope, next), "rotated");
+    await read(next, synthetic, activeOnly);
+  });
+
+  await t.test("F06.2-C rotation cannot overwrite a concurrent update or another rotation", async () => {
+    const { target, binding } = await historical();
+    const row = await stored(target);
+    let pending;
+    await scoped(owner, async () => {
+      await owner.query("select 1 from tenant.provider_credentials where connection_id=$1 for share", [target.connectionId]);
+      pending = rotating.rotate(scope, target);
+      pending.catch(() => {});
+      await blocked("rotation write to wait on the credential row");
+      await lease(owner);
+      await owner.query("select tenant.write_provider_credential($1,$2,$3,$4,$5,$6)", [target.connectionId, binding,
+        target.connectionRevision, target.credentialRevision, row.expires_at_ms, candidate(target, row, 2, replacement)]);
+    });
+    await assert.rejects(pending, { category: "conflict" });
+    await read({ ...target, credentialRevision: 2 }, replacement, activeOnly);
+
+    const { target: concurrent } = await historical();
+    const results = await Promise.allSettled([rotating.rotate(scope, concurrent), rotating.rotate(scope, concurrent)]);
+    assert.equal(results.filter((result) => result.status === "fulfilled" && result.value === "rotated").length, 1);
+    for (const result of results) {
+      if (result.status === "rejected") assert.equal(result.reason.category, "conflict");
+    }
+    assert.equal(await rotating.rotate(scope, concurrent), "current");
+    await read(concurrent, synthetic, activeOnly);
+  });
+
+  await t.test("F06.2-C fences revocation races and rolls back disconnect with its credential", async () => {
+    const { target } = await historical();
+    let pending;
+    await scoped(owner, async () => {
+      await lease(owner);
+      await owner.query(`update tenant.provider_connections set status='revoked', authorization_revision=3 where id=$1`,
+        [target.connectionId]);
+      pending = rotating.rotate(scope, target);
+      pending.catch(() => {});
+      await blocked("rotation to wait on the revoking connection");
+    });
+    await assert.rejects(pending, deny);
+    assert.equal(await stored(target), undefined);
+    await assert.rejects(rotating.write(scope, { ...target, connectionRevision: 3, credentialRevision: 0 }, expires(), synthetic), deny);
+
+    const { target: disconnect } = await historical();
+    await assert.rejects(scoped(runtime, async () => {
+      await lease(runtime);
+      await runtime.query(`update tenant.provider_connections set status='disconnected', authorization_revision=3 where id=$1`,
+        [disconnect.connectionId]);
+      await delay(2100);
+    }), { code: "42501" });
+    await read(disconnect);
+    await metadata((c) => c.transition(disconnect.connectionId, 2, "active", "disconnected"));
+    assert.equal(await stored(disconnect), undefined);
+  });
+
+  await t.test("F06.2-C rejects expired authorization after a lock wait and at commit", async () => {
+    const { target, binding } = await historical();
+    const row = await stored(target);
+    let pending;
+    await scoped(owner, async () => {
+      await owner.query("select 1 from tenant.provider_credentials where connection_id=$1 for share", [target.connectionId]);
+      pending = rotating.rotate(scope, target);
+      pending.catch(() => {});
+      await blocked("rotation write to block before authorization expires");
+      await delay(2100);
+    });
+    await assert.rejects(pending, deny);
+    await read(target);
+    await assert.rejects(scoped(runtime, async () => {
+      await lease(runtime);
+      await runtime.query(rotationSql, [target.connectionId, binding, target.connectionRevision, target.credentialRevision,
+        row.expires_at_ms, row.envelope, candidate(target, row)]);
+      await delay(2100);
+    }), { code: "42501" });
+    await read(target);
+    assert.equal(await rotating.rotate(scope, target), "rotated");
   });
 
   await t.test("F06.2-B rejects stale concurrent writes, tampering and same-scope replay", async () => {

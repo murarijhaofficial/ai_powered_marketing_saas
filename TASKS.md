@@ -22,10 +22,11 @@
   - [x] F06.1 Provider registry and capability framework. Local milestone acceptance passed. Real providers remain disabled. F06 delivery and hosted and production release gates remain open. See the [acceptance checkpoint](F06.1-CHECKPOINT.md).
     - [x] F06.1-B Focused verification of trusted ownership, primary authorization, capability intersection, lifecycle and revocation, tenant isolation, worker privileges and migration integrity.
     - [x] F06.1-C Review fixes and local acceptance. Verified sparse-array rejection, authorization expiry after row-lock waits, mutation commit fences, pool recovery and the physical standby. The [Windows summary decoding issue](BLOCKERS.md#b-010--windows-powershell-full-run-test-summary-decoding) was resolved for this acceptance.
-  - [ ] F06.2 Credential encryption and key management. Internal encryption and storage are verified locally. Hosted key authority and operational key lifecycle remain pending.
+  - [ ] F06.2 Credential encryption and key management. Internal encryption, storage and rotation are verified locally. Hosted key authority and recovery remain pending.
     - [x] F06.2-A Internal versioned credential cipher, validated injected key ring, authenticated connection scope and synthetic regression coverage. See the [checkpoint](F06.1-CHECKPOINT.md).
     - [x] F06.2-B Tenant-primary encrypted credential storage, scoped actor authorization, revision and expiry fences, migration and concurrency checks verified locally. See the [checkpoint](F06.1-CHECKPOINT.md).
-    - [ ] F06.2-C Review key lifecycle, recovery and the credential-use boundary using the [handoff](docs/F06.2-HANDOFF.md#f062-c-handoff).
+    - [x] F06.2-C Actor-scoped key rotation, authenticated revision checks, atomic lifecycle cleanup and retirement prerequisites verified locally. See the [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-c-credential-rotation-and-lifecycle).
+    - [ ] F06.2-D Review the credential-use boundary and recovery reconciliation using the [handoff](docs/F06.2-HANDOFF.md#f062-d-handoff).
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

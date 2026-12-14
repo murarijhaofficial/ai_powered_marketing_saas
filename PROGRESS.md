@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-14 · F06.2-C key rotation and credential lifecycle
+
+- Started clean on `f04/workspace-shell` at `483d412dc6464c14d4ff864f8370b5eafb0f4213`. Implemented actor-scoped single-credential rotation, authenticated envelope compare-and-swap, and tenant lifecycle cleanup. The key retirement and recovery prerequisites are in [D-021](DECISIONS.md#d-021--preserve-the-credential-revision-during-key-rotation) and the [handoff](docs/F06.2-HANDOFF.md#f062-c-rotation-and-lifecycle).
+- Pinned focused lint, service compilation, database package typecheck, cipher unit **8/8** and PostgreSQL **48/48** passed. The main PostgreSQL suite reran **46/46** on the final restart/resume fixture. Verified narrow grants, rollback, rotation and lifecycle races, expiry, FORCE RLS and physical standby. All 20 baseline migration hashes match. Fresh 11/10, incremental tenant 9→10 and repeat apply passed. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-c-credential-rotation-and-lifecycle) for changed paths, the first fixture failure, logs and the new migration hash.
+- Next action is maintainer review of the local F06.2-C commit, then separate scoping from the [F06.2-D handoff](docs/F06.2-HANDOFF.md#f062-d-handoff). The existing cross-database revocation window, [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification), [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness), hosted key authority and full F06.2 acceptance remain open.
+
 ## 2026-12-14 · F06.2-B credential storage and authorization
 
 - Resumed `f04/workspace-shell` at `22b6fb9357b7cb23987a67189238349bb7481874`. Reviewed the F06.1 ownership and expiry fences before implementing the internal actor-only store. The tenant-primary migration, narrow routine privileges and authenticated revision and expiry are recorded in [D-020](DECISIONS.md#d-020--keep-credential-storage-behind-a-tenant-primary-actor-boundary).

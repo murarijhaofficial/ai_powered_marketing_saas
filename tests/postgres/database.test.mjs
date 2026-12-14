@@ -267,7 +267,7 @@ test("F02 real PostgreSQL routing, migrations, and isolation", { timeout: 180_00
       let before = await migrate(stream, "status", settings, shardId);
       assert.deepEqual(before.filter(({ status }) => status === "applied").map(({ version }) => version), [1, 2]);
       // Reconstruct the ledger immediately before each stream's latest migration.
-      const previous = stream === "control" ? 10 : 8;
+      const previous = stream === "control" ? 10 : 9;
       const owner = stream === "control" ? oldControl : oldTenant;
       const metadata = stream + "_meta";
       for (const { sql: migration, version, name, checksum } of (await loadMigrationPlan(stream)).slice(2, previous)) {

@@ -118,6 +118,8 @@ export function createCredentialCipher(configuration: unknown) {
   }
 
   return Object.freeze({
+    activeKeyId: ring.activeKeyId,
+
     encrypt(context: CredentialContext, plaintext: Buffer): CredentialEnvelope {
       try {
         if (!Buffer.isBuffer(plaintext) || plaintext.length < 1 || plaintext.length > maxCredentialBytes) invalidData();

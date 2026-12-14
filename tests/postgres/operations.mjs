@@ -335,12 +335,13 @@ export async function verifyOperations(t, { apiEnv, workerEnv, control, ownerA, 
     stalled = false;
     for (const socket of sockets) socket.destroy();
     await waitFor(async () => (await ready())?.status === 200, "startup recovery");
-    await ownerA.query("update tenant_meta.migration_history set version=10 where version=9");
+    const { rows: [{ version }] } = await ownerA.query("select max(version) as version from tenant_meta.migration_history");
+    await ownerA.query("update tenant_meta.migration_history set version=$1 where version=$2", [version + 1, version]);
     try {
       await waitFor(async () => (await ready())?.status === 503, "schema mismatch readiness");
       const healthy = await enqueue();
       await waitFor(async () => (await jobRow(healthy)).status === "succeeded", "healthy shard during schema mismatch");
-    } finally { await ownerA.query("update tenant_meta.migration_history set version=9 where version=10"); }
+    } finally { await ownerA.query("update tenant_meta.migration_history set version=$1 where version=$2", [version, version + 1]); }
     await waitFor(async () => (await ready())?.status === 200, "schema recovery");
     await worker.kill();
   });

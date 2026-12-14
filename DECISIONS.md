@@ -1,5 +1,13 @@
 # Decisions
 
+## D-021 · Preserve the credential revision during key rotation
+
+- **Date** 2026-12-14
+- **Status** Accepted for local F06.2-C
+- **Task** F06.2-C
+
+Rotate a single actor-authorized credential at a time. Verify the authenticated source and obtain fresh authorization in a second transaction before a compare-and-swap of the envelope. Preserve the credential revision and expiry so the same target can be reconciled after an uncertain commit. Tenant lifecycle transitions remove the credential atomically with epoch advancement. Key activation, inventory and recovery escrow are operational prerequisites. [F06.2-C lifecycle and retirement](docs/F06.2-HANDOFF.md#f062-c-rotation-and-lifecycle)
+
 ## D-020 · Keep credential storage behind a tenant-primary actor boundary
 
 - **Date** 2026-12-14
