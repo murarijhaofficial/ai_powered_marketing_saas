@@ -14,6 +14,8 @@
 
 2026-12-12 recurrence: recorded binaries were absent again; preserved PostgreSQL log reported `could not open directory` for its timezone/timezonesets paths and `No such file or directory`. Restricted and elevated process inventories found no remaining Node/PostgreSQL processes. Re-extracted the same three SHA-512-verified cached archives into `%TEMP%/f061-verification-20261212`; initialized a separate loopback cluster without modifying old data. Dependencies and all prior logs preserved. Sequential PostgreSQL verification passed 33 entries, zero failures, one existing standby skip. No external action required; retain the durable Documents recovery snapshot because temporary directories have disappeared twice.
 
+2026-12-14 durable resolution under [DEV-01](PROGRESS.md#current-checkpoint--dev-01). Reused the three cached archives in `U:/marketing-saas-tools`, verified all pinned versions and 32 dependency links, and exercised startup, streaming, restart and shutdown in `U:/marketing-saas-test-env`. No external action is needed. Use the [Windows workflow](docs/LOCAL-DEVELOPMENT.md) to verify or recover the pins if their persistent installation moves.
+
 
 Keep one entry per blocker. Use a stable ID and a status of Open or Resolved. Record the sanitized error exactly as observed. If a preflight stopped before an operation ran, record the observed preflight result. Keep resolved entries with their verification evidence.
 

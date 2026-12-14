@@ -11,6 +11,8 @@ A feature is complete only with authorization, validation, migrations, error han
 
 Codex and ChatGPT use the GitHub repository as the shared record. Codex works and verifies changes in the checkout. ChatGPT reviews the proposed plan, diff or verification evidence tied to a branch and commit. A maintainer can share the six handoff files from that revision if ChatGPT cannot read it directly.
 
+Use the [Windows development workflow](docs/LOCAL-DEVELOPMENT.md) to initialize pinned tools, run local checks and resume from a checkpoint.
+
 | File | Purpose |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Workflow, verification and secret-handling rules |

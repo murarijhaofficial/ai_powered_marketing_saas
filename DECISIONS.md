@@ -1,5 +1,13 @@
 # Decisions
 
+## D-017 · Reuse pinned tools and separate focused checks from milestone acceptance
+
+- **Date** 2026-12-14
+- **Status** Accepted
+- **Task** DEV-01
+
+Keep the pinned Windows toolchain, loopback-only fixtures, verbose logs and verified recovery overlays outside the checkout. Preserve the installed dependency tree during verification. Run targeted checks during implementation and sequential full checks at milestone acceptance, with physical standby and migration integrity evidence. Resume from the latest applicable evidence and retain the original acceptance gates. See the [Windows workflow](docs/LOCAL-DEVELOPMENT.md).
+
 ## D-016 · Keep connection metadata on tenant primaries and resource ownership on the control primary
 
 - **Date** 2026-12-12
