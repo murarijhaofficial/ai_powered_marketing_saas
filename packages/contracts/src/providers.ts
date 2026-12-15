@@ -72,9 +72,13 @@ export function createProviderRegistry(definitions: readonly ProviderDefinition[
 const names: Record<ProviderId, string> = { facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn",
   google_ads: "Google Ads", google_business_profile: "Google Business Profile", youtube: "YouTube",
   whatsapp_business: "WhatsApp Business" };
+const metaResources: Partial<Record<ProviderId, Pick<ProviderDefinition, "accountTypes" | "resourceTypes">>> = {
+  facebook: { accountTypes: ["page"], resourceTypes: ["page"] },
+  instagram: { accountTypes: ["business", "creator"], resourceTypes: ["professional_account"] },
+};
 export const providerRegistry = createProviderRegistry(providerIds.map((id) => ({ id, displayName: names[id],
   enabled: false, accountTypes: [], resourceTypes: [], authentication: ["oauth2"], capabilities: [],
-  configuration: [], adapterVersion: 1, synthetic: false })), "production");
+  configuration: [], adapterVersion: 1, synthetic: false, ...metaResources[id] })), "production");
 
 const transitions: Record<ConnectionStatus, readonly ConnectionStatus[]> = {
   pending: ["active", "error", "disconnected"], active: ["expired", "revoked", "disconnected", "error"],

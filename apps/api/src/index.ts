@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
-import { readApiEnv, readAuthEnv, readDatabaseTuning } from "@marketing/config";
+import { readApiEnv, readAuthEnv, readDatabaseTuning, readMetaOAuthEnv } from "@marketing/config";
 import { createControlAuth, createDatabase, createTenantRouter } from "@marketing/db";
 import { createApp } from "./app.ts";
 import { syntheticWebhookAdapter } from "./webhook-adapters.ts";
@@ -8,6 +8,7 @@ import { configureSyntheticOAuth } from "./synthetic-oauth.ts";
 
 function start() {
   const env = readApiEnv(process.env);
+  readMetaOAuthEnv(process.env);
   const syntheticSecret = process.env.WEBHOOK_SYNTHETIC_SECRET;
   if (syntheticSecret !== undefined && (env.NODE_ENV !== "test" || !/^[0-9a-f]{64}$/.test(syntheticSecret))) {
     throw new Error("Invalid environment variables: WEBHOOK_SYNTHETIC_SECRET");

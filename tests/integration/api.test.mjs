@@ -1,9 +1,32 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { createApp } from "../../apps/api/dist/app.js";
 import { listen } from "../http.mjs";
+
+test("API startup rejects unsupported Meta configuration with a sanitized error", async () => {
+  const entry = fileURLToPath(new URL("../../apps/api/dist/index.js", import.meta.url));
+  await assert.rejects(promisify(execFile)(process.execPath, [entry], {
+    env: { NODE_ENV: "test", PROVIDER_META_ENABLED: "private-sentinel" }, timeout: 5_000,
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, "");
+    assert.deepEqual(JSON.parse(error.stderr), { service: "api", event: "startup_error",
+      message: "Invalid environment variables: PROVIDER_META_* contains unsupported settings" });
+    return true;
+  });
+});
+
+test("the default API has no Meta callback", async (t) => {
+  const base = await listen(t, createServer(createApp(async () => false)));
+  const response = await fetch(base + "/v1/oauth/meta/callback?code=synthetic");
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, "NOT_FOUND");
+});
 
 test("liveness stays public, uncached, and independent of PostgreSQL", async (t) => {
   let databaseCalls = 0;

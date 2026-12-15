@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · F06.4-A Meta provider contract and approvals
+
+- Reviewed the F06.3 closure on `f04/workspace-shell` at `77a87b99eb6b56f62218ea29e6d3a2ae74b154fb`. Added disabled Meta registry metadata and permission mapping, inert API configuration and synthetic fixture tests. Official Meta references and release gates are recorded in the [Meta contract](docs/F06.2-HANDOFF.md#f064-a-meta-provider-contract).
+- DEV-01.1 focused lint, API and worker dependency build and API typecheck passed. Unit **24/24** and HTTP integration **6/6** passed with zero failures, skips, cancellations or todos. All 22 migration hashes match the baseline. Full milestone acceptance remains pending for F06.4-D. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-a-meta-provider-contract-and-approvals) for the fingerprint, files and evidence.
+- Next action is maintainer review of the F06.4-A local commit, then the [F06.4-B fixture-only implementation](docs/F06.2-HANDOFF.md#f064-b-implementation-handoff). App approvals, platform-policy confirmation, live security review and the hosted release gates remain open. [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) · [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness)
+
 ## 2026-12-15 · F06.3 final local acceptance
 
 - Reviewed DEV-01.1 evidence for `f04/workspace-shell` at `75f485daa2997cf561c9c66370aaeeee0a602e8d`. The 14-path source fingerprint matches the security-review checkpoint, and the saved TAP includes the new revision's OAuth regressions. Unit **44/44**, integration **19/19**, PostgreSQL **66/66** and smoke **1/1** passed, for **130/130** with zero failures, skips, cancellations or todos. Lint, typecheck and production build passed. All 22 migration hashes matched baseline `530097f06726ae8f69fc22abada53aa52c11256e`. The physical standby streamed WAL and both servers stopped cleanly. [Acceptance evidence and attribution](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)

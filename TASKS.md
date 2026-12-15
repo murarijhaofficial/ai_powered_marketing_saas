@@ -32,7 +32,9 @@
     - [x] F06.3-B Authenticated synthetic start and callback, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth)
     - [x] F06.3-C Secure token exchange met focused local acceptance with source-matched synthetic callback and injected transport evidence. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-c-secure-token-exchange)
     - [x] F06.3-D Security review, full local acceptance, evidence attribution and pinned dependency audit verified. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)
-  - [ ] F06.4 Meta integration. Start with the provider contract and approval review. Live credential persistence, connection activation and hosted evidence remain release gates. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
+  - [ ] F06.4 Meta integration. Live credential persistence, connection activation and hosted evidence remain release gates. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
+    - [x] F06.4-A Official Meta provider contract, permission mapping and disabled configuration verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-a-meta-provider-contract-and-approvals)
+    - [ ] F06.4-B Implement disabled callback, exchange and discovery fixtures after review of F06.4-A. [Implementation handoff](docs/F06.2-HANDOFF.md#f064-b-implementation-handoff)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

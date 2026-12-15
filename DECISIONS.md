@@ -1,5 +1,12 @@
 # Decisions
 
+## D-028 · Use Facebook Login for Business with a pinned Graph version
+
+- **Date** 2026-12-15
+- **Task** F06.4-A
+
+Select the Facebook User-token configuration and Graph API v26.0 for Facebook Pages and linked Instagram Business and Creator accounts. Require independent request, provider grant and app approval evidence before assessing permission eligibility. Keep the registry disabled and configuration inert. The documented web flow leaves PKCE and callback issuer parameters unverified. Require a provider-specific callback binding and security review before live egress. [Meta contract and approval gates](docs/F06.2-HANDOFF.md#f064-a-meta-provider-contract)
+
 ## D-027 · Reauthorize OAuth completion and require fresh authorization after uncertainty
 
 - **Date** 2026-12-15

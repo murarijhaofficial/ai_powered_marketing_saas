@@ -11,6 +11,43 @@ function isDnsHostname(hostname: string) {
   return name.length <= 253 && isIP(name) === 0 && name.split(".").every((label) => dnsLabel.test(label));
 }
 
+const metaGraphVersion = "v26.0";
+const metaGraphBaseUrl = `https://graph.facebook.com/${metaGraphVersion}`;
+export const metaOAuthContract = Object.freeze({
+  enabled: false,
+  flow: "facebook_login_for_business_user_token",
+  graphVersion: metaGraphVersion,
+  authorizationEndpoint: `https://www.facebook.com/${metaGraphVersion}/dialog/oauth`,
+  graphBaseUrl: metaGraphBaseUrl,
+  tokenEndpoint: `${metaGraphBaseUrl}/oauth/access_token`,
+  tokenInspectionEndpoint: `${metaGraphBaseUrl}/debug_token`,
+  callbackPath: "/v1/oauth/meta/callback",
+  responseType: "code",
+  pkce: "undocumented",
+} as const);
+
+const metaOAuthEnv = z.object({
+  PROVIDER_META_APP_ID: z.string().regex(/^[1-9][0-9]*$/),
+  PROVIDER_META_LOGIN_CONFIG_ID: z.string().regex(/^[1-9][0-9]*$/),
+  PROVIDER_META_REDIRECT_URI: z.string().max(2048).refine((value) => {
+    const url = URL.parse(value);
+    return !!url && url.protocol === "https:" && isDnsHostname(url.hostname) &&
+      value === url.origin + metaOAuthContract.callbackPath;
+  }),
+});
+
+/** Validates inert configuration. Provider activation and credentials have no environment entry point. */
+export function readMetaOAuthEnv(raw: NodeJS.ProcessEnv) {
+  const provided = Object.keys(raw).filter((name) => name.startsWith("PROVIDER_META_") && raw[name] !== undefined);
+  if (provided.length === 0) return undefined;
+  if (provided.some((name) => !Object.hasOwn(metaOAuthEnv.shape, name))) {
+    throw new Error("Invalid environment variables: PROVIDER_META_* contains unsupported settings");
+  }
+  const env = parseEnv(metaOAuthEnv, raw);
+  return Object.freeze({ appId: env.PROVIDER_META_APP_ID, loginConfigId: env.PROVIDER_META_LOGIN_CONFIG_ID,
+    redirectUri: env.PROVIDER_META_REDIRECT_URI });
+}
+
 const databaseUrl = z.string().transform((value, context) => {
   try {
     if (/[\s\\]/u.test(value)) throw new Error();
