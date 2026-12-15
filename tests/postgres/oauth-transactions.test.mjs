@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { createPrimaryConnection } from "../../packages/db/dist/connection.js";
-import { migrate } from "../../packages/db/dist/migrations.js";
+import { loadMigrationPlan, migrate } from "../../packages/db/dist/migrations.js";
+import { createCredentialCipher } from "../../packages/db/dist/credential-encryption.js";
+import { createMetaFixtureActivation } from "../../packages/db/dist/meta-fixture-activation.js";
 import { createOAuthTransactionStore } from "../../packages/db/dist/oauth-transactions.js";
 import { createAuthStore } from "../../packages/db/dist/auth.js";
 import { createApp } from "../../apps/api/dist/app.js";
@@ -59,14 +61,27 @@ test("OAuth intents on a restricted control primary", async (t) => {
     return result.href;
   }
   const env = { NODE_ENV: "test", DB_CONTROL_DIRECT_URL: url("control_migrator"), DB_MIGRATION_APPLY: "1" };
-  const installedPlan = await migrate("control", "apply", env);
-  assert.equal(installedPlan.length, 12);
-  assert.ok(installedPlan.every(({ status }) => status === "applied"));
-  assert.deepEqual(await migrate("control", "apply", env), installedPlan);
   owner = new Client({ connectionString: url("control_migrator") });
   runtime = new Client({ connectionString: url("control_runtime") });
   await owner.connect();
   await runtime.connect();
+  await owner.query(`create schema control_meta;
+    create table control_meta.migration_history (
+      version integer primary key, name text not null unique, checksum text not null,
+      applied_at timestamptz not null default clock_timestamp())`);
+  for (const migration of (await loadMigrationPlan("control")).slice(0, 12)) {
+    await owner.query(migration.version === 1
+      ? migration.sql.replaceAll(" TO marketing_directory_runtime;", " TO control_runtime;")
+      : migration.sql);
+    await owner.query("insert into control_meta.migration_history(version,name,checksum) values ($1,$2,$3)",
+      [migration.version, migration.name, migration.checksum]);
+  }
+  const beforeUpgrade = await migrate("control", "status", env);
+  assert.deepEqual(beforeUpgrade.map(({ status }) => status), [...Array(12).fill("applied"), "pending"]);
+  const installedPlan = await migrate("control", "apply", env);
+  assert.deepEqual(installedPlan.slice(0, 12), beforeUpgrade.slice(0, 12));
+  assert.equal(installedPlan.at(-1).status, "applied");
+  assert.deepEqual(await migrate("control", "apply", env), installedPlan);
   control = createPrimaryConnection({ connectionString: url("control_runtime"), tls: false },
     { DB_POOL_MAX: 5, DB_CONNECT_TIMEOUT_MS: 2_000, DB_STATEMENT_TIMEOUT_MS: 5_000, DB_IDLE_TIMEOUT_MS: 30_000 });
 
@@ -243,11 +258,11 @@ test("OAuth intents on a restricted control primary", async (t) => {
       app.use(createApp(async () => true, auth));
       return { ...fixture, base: await listen(subtest, createServer(app)) };
     }
-    function send(fixture, path, { method = "GET", session = 0, headers = {} } = {}) {
+    function send(fixture, path, { method = "GET", session = 0, headers = {}, body } = {}) {
       return new Promise((resolve, reject) => {
         const outgoing = request(fixture.base + path, { method, headers: {
           Host: fixture.callbackHost, "X-Forwarded-Proto": "https", Cookie: "__Host-session=" + tokens[session],
-          Origin: origin, "X-CSRF-Protection": "1", ...headers,
+          Origin: origin, "X-CSRF-Protection": "1", ...(body ? { "Content-Type": "application/json" } : {}), ...headers,
         } }, async (response) => {
           try {
             const text = await Array.fromAsync(response);
@@ -257,7 +272,7 @@ test("OAuth intents on a restricted control primary", async (t) => {
           }
         });
         outgoing.on("error", reject);
-        outgoing.end();
+        outgoing.end(body && JSON.stringify(body));
       });
     }
     async function start(fixture) {
@@ -277,6 +292,247 @@ test("OAuth intents on a restricted control primary", async (t) => {
       details: { [page.id]: detail },
       assetGrants: [{ pageId: page.id, instagramId: "501", permissions: scopes }] };
     const discover = async (fixture) => callback(fixture, fixture.authorize(await start(fixture)));
+
+    await fixtureTest.test("activates only authorized fixtures with atomic, fenced credential storage", async (activationTest) => {
+      const tenantName = name + "_tenant";
+      const tenantRoles = ["shard_migrator", "shard_runtime"];
+      const tenantOwnerPassword = randomBytes(24).toString("hex");
+      const tenantRuntimePassword = randomBytes(24).toString("hex");
+      for (const [role, password] of [[tenantRoles[0], tenantOwnerPassword], [tenantRoles[1], tenantRuntimePassword]]) {
+        await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${password}'`);
+        installed.push(role);
+      }
+      await admin.query(`CREATE DATABASE "${tenantName}"`);
+      let tenantOwner;
+      let tenantRuntime;
+      let connection;
+      activationTest.after(async () => {
+        await connection?.close();
+        await tenantRuntime?.end();
+        await tenantOwner?.end();
+        await admin.query(`DROP DATABASE "${tenantName}" WITH (FORCE)`);
+      });
+      await admin.query(`REVOKE CONNECT, TEMP ON DATABASE "${tenantName}" FROM PUBLIC`);
+      await admin.query(`GRANT CONNECT ON DATABASE "${tenantName}" TO shard_migrator, shard_runtime`);
+      await admin.query(`GRANT CREATE ON DATABASE "${tenantName}" TO shard_migrator`);
+      function tenantUrl(role, password) {
+        const value = new URL(endpoint);
+        value.pathname = "/" + tenantName;
+        value.username = role;
+        value.password = password;
+        return value.href;
+      }
+      const ownerUrl = tenantUrl("shard_migrator", tenantOwnerPassword);
+      const runtimeUrl = tenantUrl("shard_runtime", tenantRuntimePassword);
+      await migrate("tenant", "apply", { NODE_ENV: "test", DB_TENANT_DIRECT_URL: ownerUrl, DB_MIGRATION_APPLY: "1" }, shard);
+      tenantOwner = new Client({ connectionString: ownerUrl });
+      tenantRuntime = new Client({ connectionString: runtimeUrl });
+      await tenantOwner.connect();
+      await tenantRuntime.connect();
+      connection = createPrimaryConnection({ connectionString: runtimeUrl, tls: false });
+      const ring = { activeKeyId: "fixture", keys: [{ id: "fixture", key: randomBytes(32).toString("base64url") }] };
+      const tenantScope = "select set_config('app.organization_id',$1,$3), set_config('app.workspace_id',$2,$3), " +
+        "set_config('app.authorization_expires_at',(transaction_timestamp() + interval '2 seconds')::text,$3)";
+      for (const fields of [[otherOrg, otherWorkspace], [org, workspace]]) {
+        const { rows: [route] } = await owner.query("select routing_version from control.organization_shards where organization_id=$1", [fields[0]]);
+        await tenantOwner.query("insert into tenant.organization_routes values ($1, $2, true)", [fields[0], route.routing_version]);
+        await tenantOwner.query(tenantScope, [...fields, false]);
+        await tenantOwner.query("insert into tenant.workspaces (organization_id, id) values ($1,$2)", fields);
+      }
+      const activation = { tenant: { reference: "DB_SHARD_TEST_URL", connection }, keyRing: ring };
+      const activationPath = startPath.replace(/\/start$/, "/activate");
+      const post = (fixture, body, options = {}, path = activationPath) => send(fixture, path, { method: "POST", body, ...options });
+      const state = async (id) => (await tenantOwner.query(`select c.status, c.binding_id, c.authorization_revision, k.envelope,
+        k.expires_at_ms from tenant.provider_connections c left join tenant.provider_credentials k on k.connection_id=c.id
+        where c.id=$1`, [id])).rows[0];
+      const hold = async (id) => (await owner.query(`select * from control.meta_fixture_reservations where intent_id=$1`, [id])).rows[0];
+      async function prepare(subtest, pageId, settings = {}) {
+        const discovered = { ...discovery, pages: { data: [{ ...page, id: pageId }] },
+          details: {}, assetGrants: [{ pageId, instagramId: null, permissions: ["pages_show_list"] }] };
+        const fixture = await mount(subtest, { activation, discovery: discovered, ...settings });
+        const result = await discover(fixture);
+        assert.equal(result.status, 200);
+        assert.doesNotMatch(JSON.stringify(result.body), /fixture-access|fixture-page-private/);
+        return { fixture, body: { intentId: result.body.discovery.intentId, provider: "facebook",
+          assetId: pageId, capability: "account_discovery" } };
+      }
+
+      await activationTest.test("upgrade grants only the runtime routine and forces row security", async () => {
+        const routine = "control.meta_fixture_reservation(text,uuid,uuid,uuid,text,text,text,text,text,boolean)";
+        const { rows: [acl] } = await owner.query(`select relrowsecurity, relforcerowsecurity,
+          has_function_privilege('control_runtime',$1,'execute') as runtime,
+          has_function_privilege('control_job_worker',$1,'execute') as worker,
+          has_function_privilege('shard_reader',$1,'execute') as reader
+          from pg_class where oid='control.meta_fixture_reservations'::regclass`, [routine]);
+        assert.deepEqual(acl, { relrowsecurity: true, relforcerowsecurity: true, runtime: true, worker: false, reader: false });
+        await assert.rejects(runtime.query("select * from control.meta_fixture_reservations"), { code: "42501" });
+        await assert.rejects(runtime.query("delete from control.meta_fixture_reservations"), { code: "42501" });
+      });
+
+      await activationTest.test("rejects substituted assets, scopes and capabilities and encrypts an idempotent activation", async (subtest) => {
+        const { fixture, body } = await prepare(subtest, "601");
+        for (const invalid of [{ assetId: "602" }, { provider: "instagram" }, { capability: "organic_publishing" },
+          { intentId: randomUUID() }, { access_token: "fixture-substitution" }]) {
+          assert.equal((await post(fixture, { ...body, ...invalid })).status, 400);
+        }
+        assert.equal((await post(fixture, body, { session: 3 })).status, 400);
+        assert.equal((await post(fixture, body, {}, activationPath.replace(org, otherOrg).replace(workspace, otherWorkspace))).status, 400);
+        assert.equal(await hold(body.intentId), undefined);
+        const responses = await Promise.all([post(fixture, body), post(fixture, body)]);
+        for (const response of responses) {
+          assert.equal(response.status, 200);
+          assert.deepEqual(response.body, { connectionId: body.intentId, revision: 2, status: "active" });
+          assert.equal(response.headers["cache-control"], "no-store");
+        }
+        const stored = await state(body.intentId);
+        assert.equal(stored.binding_id, (await hold(body.intentId)).binding_id);
+        assert.equal((await state(body.intentId)).authorization_revision, 2);
+        assert.doesNotMatch(JSON.stringify(stored), /fixture-access|fixture-page-private/);
+        const cipher = createCredentialCipher(ring);
+        const context = { organizationId: org, workspaceId: workspace, connectionId: body.intentId,
+          provider: "synthetic", purpose: "access_token" };
+        const payload = cipher.decrypt(context, stored.envelope);
+        assert.equal(payload.readUInt32BE(0), 2);
+        assert.equal(payload.readUInt32BE(4), 1);
+        assert.equal(payload.readBigUInt64BE(8).toString(), stored.expires_at_ms);
+        assert.equal(payload.subarray(16).toString(), "fixture-access");
+        payload.fill(0);
+        for (const wrong of [{ organizationId: otherOrg }, { workspaceId: otherWorkspace }, { provider: "facebook" },
+          { connectionId: randomUUID() }, { purpose: "refresh_token" }]) {
+          assert.throws(() => cipher.decrypt({ ...context, ...wrong }, stored.envelope), /Credential encryption operation failed/);
+        }
+        const directory = await runtime.query("select * from webhook_directory.connection_proof($1,$2,$3,$4)",
+          [body.intentId, actor, org, workspace]);
+        assert.equal(directory.rowCount, 0);
+        await tenantRuntime.query(tenantScope, [otherOrg, otherWorkspace, false]);
+        assert.equal((await tenantRuntime.query("select * from tenant.provider_connections where id=$1", [body.intentId])).rowCount, 0);
+        await assert.rejects(tenantRuntime.query("select * from tenant.provider_credentials"), { code: "42501" });
+        const duplicate = await prepare(subtest, "601");
+        assert.equal((await post(duplicate.fixture, duplicate.body)).status, 400);
+        assert.equal(await state(duplicate.body.intentId), undefined);
+        await tenantOwner.query("begin");
+        await tenantOwner.query(tenantScope, [org, workspace, true]);
+        await tenantOwner.query("update tenant.provider_connections set status='disconnected', authorization_revision=3 where id=$1",
+          [body.intentId]);
+        await tenantOwner.query("commit");
+        assert.equal((await state(body.intentId)).envelope, null);
+        assert.equal((await post(fixture, body)).status, 400);
+      });
+
+      await activationTest.test("rejects permission changes, expired credentials and revoked workspace access", async (subtest) => {
+        for (const [index, permissionType] of ["requested", "granted", "approved"].entries()) {
+          const permissions = ["pages_show_list"];
+          const { fixture, body } = await prepare(subtest, String(611 + index), { [permissionType]: permissions });
+          permissions.pop();
+          assert.equal((await post(fixture, body)).status, 400);
+          assert.equal(await hold(body.intentId), undefined);
+        }
+        const expired = await prepare(subtest, "614", { onExchange: () => Response.json({
+          app_id: "101", account_id: "fixture-user", token_type: "Bearer", expires_in: 1,
+          access_token: "fixture-access", scope: "pages_show_list",
+        }) });
+        await setTimeout(1050);
+        assert.equal((await post(expired.fixture, expired.body)).status, 400);
+        assert.equal(await hold(expired.body.intentId), undefined);
+        const revoked = await prepare(subtest, "615");
+        await owner.query("update control.organization_memberships set revoked_at=clock_timestamp() where organization_id=$1 and actor_id=$2",
+          [org, actor]);
+        try {
+          assert.equal((await post(revoked.fixture, revoked.body)).status, 400);
+          assert.equal(await state(revoked.body.intentId), undefined);
+        } finally {
+          await owner.query("update control.organization_memberships set revoked_at=null where organization_id=$1 and actor_id=$2", [org, actor]);
+        }
+      });
+
+      await activationTest.test("holds the ownership lock across tenant commit and denies the revoked receipt", async (subtest) => {
+        const entered = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const fenced = { transaction: (readOnly, run) => connection.transaction(readOnly, async (db) => {
+          const result = await run(db);
+          entered.resolve();
+          await resume.promise;
+          return result;
+        }) };
+        const { fixture, body } = await prepare(subtest, "616", {
+          activation: { ...activation, tenant: { ...activation.tenant, connection: fenced } },
+        });
+        const pending = post(fixture, body);
+        try {
+          await Promise.race([entered.promise, pending.then(() => assert.fail("Tenant write did not reach commit"))]);
+          await owner.query("begin");
+          await owner.query("set local lock_timeout = '100ms'");
+          await assert.rejects(owner.query("update control.meta_fixture_reservations set revoked_at=clock_timestamp() where intent_id=$1",
+            [body.intentId]), { code: "55P03" });
+        } finally {
+          await owner.query("rollback");
+          resume.resolve();
+        }
+        assert.equal((await pending).status, 200);
+        await owner.query("update control.meta_fixture_reservations set revoked_at=clock_timestamp() where intent_id=$1", [body.intentId]);
+        assert.equal((await post(fixture, body)).status, 400);
+      });
+
+      await activationTest.test("recovers only the original reservation after rollback or an ambiguous commit", async (subtest) => {
+        let loseReservationAck = false;
+        const directory = { transaction: async (readOnly, run) => {
+          const result = await control.transaction(readOnly, run);
+          if (loseReservationAck) {
+            loseReservationAck = false;
+            throw new Error("fixture reservation acknowledgement lost");
+          }
+          return result;
+        } };
+        let mode = "rollback";
+        const fault = { transaction: async (readOnly, run) => {
+          const result = await connection.transaction(readOnly, async (db) => {
+            const value = await run(db);
+            if (mode === "rollback") throw new Error("fixture transaction failure");
+            return value;
+          });
+          if (mode === "ambiguous") throw new Error("fixture commit acknowledgement lost");
+          return result;
+        } };
+        const { fixture, body } = await prepare(subtest, "621", {
+          control: directory,
+          activation: { ...activation, tenant: { ...activation.tenant, connection: fault } },
+        });
+        loseReservationAck = true;
+        assert.equal((await post(fixture, body)).status, 400);
+        const reserved = await hold(body.intentId);
+        assert.ok(reserved.binding_id);
+        assert.equal(await state(body.intentId), undefined);
+        assert.equal((await post(fixture, body)).status, 400);
+        assert.equal((await hold(body.intentId)).binding_id, reserved.binding_id);
+        assert.equal(await state(body.intentId), undefined);
+        mode = "ambiguous";
+        assert.equal((await post(fixture, body)).status, 400);
+        const committed = await state(body.intentId);
+        assert.equal(committed.binding_id, reserved.binding_id);
+        mode = "normal";
+        assert.equal((await post(fixture, body)).status, 200);
+        assert.deepEqual(await state(body.intentId), committed);
+        await owner.query("update control.meta_fixture_reservations set revoked_at=clock_timestamp() where intent_id=$1", [body.intentId]);
+        assert.equal((await post(fixture, body)).status, 400);
+      });
+
+      await activationTest.test("trusts the original route and denies activation in production", async (subtest) => {
+        const { fixture, body } = await prepare(subtest, "631");
+        const binding = { provider: "meta-fixture", issuer: "https://meta-login.fixture.invalid",
+          redirectUri: "https://meta-client.fixture.invalid/v1/oauth/meta/callback" };
+        process.env.NODE_ENV = "production";
+        try {
+          assert.throws(() => createMetaFixtureActivation(control, binding, activation.tenant, ring), { category: "configuration" });
+          assert.equal((await post(fixture, body)).status, 404);
+        } finally {
+          process.env.NODE_ENV = "test";
+        }
+        await owner.query("update control.organization_shards set routing_version=routing_version+1 where organization_id=$1", [org]);
+        assert.equal((await post(fixture, body)).status, 400);
+        assert.equal(await state(body.intentId), undefined);
+        // Keep later OAuth tests on the newly assigned epoch.
+      });
+    });
 
     await fixtureTest.test("returns only validated fixture assets and evaluates capability conditions", async (subtest) => {
       const reads = [];

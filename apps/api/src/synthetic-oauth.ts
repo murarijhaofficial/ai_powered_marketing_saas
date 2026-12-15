@@ -66,6 +66,10 @@ type FixtureProfile = Readonly<{
   enabled: () => boolean;
   authorizationEndpoint: string;
   authorizationParameters: Readonly<Record<string, string>>;
+  activation?: Readonly<{
+    path: string;
+    run: (scope: Parameters<SyntheticOAuth["store"]["start"]>[0], selection: unknown) => Promise<object | null>;
+  }>;
 }>;
 
 /** Shared by local fixtures. The API only mounts the pinned synthetic profile. */
@@ -81,7 +85,7 @@ export function createOAuthFixtureRouter<T extends object = never>(auth: AuthOpt
   }
   const router = express.Router({ caseSensitive: true, strict: true });
   const { store, stateKey, redirectUri, callbackHost } = oauth;
-  const { provider, issuer, callbackPath, cancelPath, startPath } = profile;
+  const { provider, issuer, callbackPath, cancelPath, startPath, activation } = profile;
   router.use((_request, _response, next) => {
     next(process.env.NODE_ENV === "test" ? undefined : "router");
   });
@@ -114,6 +118,21 @@ export function createOAuthFixtureRouter<T extends object = never>(auth: AuthOpt
   }
 
   router.options([startPath, cancelPath], browser);
+  if (activation) {
+    router.options(activation.path, browser);
+    router.post(activation.path, browser, jsonBody, async (request, response) => {
+      const sessionDigest = readSessionDigest(request.headers.cookie);
+      if (!sessionDigest) return unauthenticated(response);
+      const organizationId = readId(request.params.organizationId);
+      const workspaceId = readId(request.params.workspaceId);
+      if (!organizationId || !workspaceId || request.originalUrl.includes("?")) return invalid(response);
+      if (!profile.enabled()) return error(response, 404, "NOT_FOUND", "Provider unavailable.");
+      const result = await activation.run({ sessionDigest, organizationId, workspaceId,
+        requestId: requestId(response) }, request.body);
+      if (!result) return error(response, 400, "INVALID_REQUEST", "Fixture activation unavailable.");
+      response.json(result);
+    });
+  }
   router.post(startPath, browser, async (request, response) => {
     const sessionDigest = readSessionDigest(request.headers.cookie);
     if (!sessionDigest) return unauthenticated(response);

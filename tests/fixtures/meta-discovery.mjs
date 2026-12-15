@@ -42,6 +42,7 @@ export function createFixtureDiscovery({ organizationId, workspaceId, assetGrant
   const grants = new Map(assetGrants.map(({ pageId, instagramId, permissions }) => [
     pageId, { instagramId, permissions: new Set(permissions) },
   ]));
+  if (grants.size !== assetGrants.length) throw new Error("Duplicate Meta fixture asset grant");
   const responses = new Map([[pageList, JSON.stringify(pages)]]);
   for (const [id, detail] of Object.entries(details)) {
     if (!validId(id)) throw new Error("Invalid Meta fixture Page ID");

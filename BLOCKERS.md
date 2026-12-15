@@ -35,6 +35,8 @@ F06.4-B reproduced `Get-CimInstance : Access denied` (HRESULT `0x80041003`). The
 
 F06.4-C reproduced `Get-CimInstance : Access denied` (HRESULT `0x80041003`) before PostgreSQL verification. The in-memory recovery verified the disposable primary by PID, executable, role and data directory. The focused run and fast shutdown passed, and the PID file was absent. B-011 is resolved for this run. [F06.4-C checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-c-fixture-discovery)
 
+F06.4-D reproduced `Get-CimInstance : Access denied` (HRESULT `0x80041003`). The DEV-01 recovery used the PID, executable and database health checks for the expected loopback role and data directory. Both focused PostgreSQL runs and fast shutdown passed, and the primary PID file was absent. B-011 is resolved for this run. [F06.4-D checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-d-fixture-persistence-and-activation)
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |

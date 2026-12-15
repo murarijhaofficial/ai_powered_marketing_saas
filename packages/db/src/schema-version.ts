@@ -13,7 +13,8 @@ export const outboxVersion = 5;
 export const webhookDirectoryVersion = 9;
 export const webhookReceiptVersion = 6;
 export const oauthTransactionVersion = 12;
-export const schemaVersion = { control: oauthTransactionVersion, tenant: 10 } as const;
+export const metaFixtureReservationVersion = 13;
+export const schemaVersion = { control: metaFixtureReservationVersion, tenant: 10 } as const;
 const minimumRuntimeVersion = 2;
 export type MigrationStream = keyof typeof schemaVersion;
 

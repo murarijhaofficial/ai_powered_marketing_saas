@@ -1,5 +1,13 @@
 # Decisions
 
+## D-031 · Isolate Meta fixture activation
+
+- **Date** 2026-12-15
+- **Task** F06.4-D
+- **Baseline** `f8b40055d58addf1e8f47cf131904624f49ccc2f`
+
+The fixture activates one discovered asset per completed OAuth intent for account discovery. It stores the expiring synthetic User grant through the existing credential service on a synthetic connection. The intent ID determines the connection ID, and a separate control-primary reservation binds the chosen platform asset and linked Page to that intent. The fixture verifies the same hold on retries and holds control authorization and ownership locks through the fenced tenant commit. A failed or uncertain commit keeps the reservation available for the original intent. The existing connection lifecycle deletes the credential on revision changes. Live provider activation, worker dispatch and credential use remain gated by the existing registry and webhook ownership proofs. [F06.4-D and F06.4-E handoff](docs/F06.2-HANDOFF.md#f064-d-persistence-and-activation)
+
 ## D-030 · Sequence Meta discovery before fixture persistence
 
 - **Date** 2026-12-15

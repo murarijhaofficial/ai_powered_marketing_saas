@@ -90,11 +90,13 @@ export async function readFixtureJson<T>(response: Response, endpoint: string, s
   }
 }
 
-type InspectFixtureGrant<T> = (grant: TokenGrant, scope: OAuthWorkspaceSession, signal: AbortSignal) => Promise<T | null>;
+type InspectFixtureGrant<T> = (grant: TokenGrant, scope: OAuthWorkspaceSession, signal: AbortSignal,
+  evidence: Readonly<{ intentId: string; expiresAtMs: number; deadline: number }>) => Promise<T | null>;
 
 async function exchangeGrant<T extends object>(policy: TokenPolicy, redirectUri: string, claim: OAuthClaim, code: string,
   transport: OAuthTokenTransport, timeoutMs: number, scope: OAuthWorkspaceSession, inspect?: InspectFixtureGrant<T>) {
   const started = performance.now();
+  const startedAtMs = Date.now();
   const deadline = Math.min(claim.deadline, started + timeoutMs);
   if (!(deadline > performance.now())) return false;
   const abort = new AbortController();
@@ -111,8 +113,11 @@ async function exchangeGrant<T extends object>(policy: TokenPolicy, redirectUri:
       const grant = await readFixtureJson(response, policy.endpoint, abort.signal, (body) => parseGrant(body, policy));
       if (!grant || abort.signal.aborted || performance.now() >= deadline) return null;
       if (!inspect) return true;
-      const result = await inspect(grant, scope, abort.signal);
-      const expiresAt = started + grant.expiresInSeconds * 1000;
+      const lifetime = grant.expiresInSeconds * 1000;
+      const expiresAt = Math.min(claim.deadline, started + lifetime);
+      const result = await inspect(grant, scope, abort.signal, {
+        intentId: claim.intentId, expiresAtMs: startedAtMs + lifetime, deadline: expiresAt,
+      });
       return result && performance.now() < expiresAt ? { result, expiresAt } : null;
     };
     const result = await Promise.race([timeout, request()]);

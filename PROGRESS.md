@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-15 · F06.4-D fixture persistence and activation
+
+- Reviewed the F06.4-C diff at `f8b40055d58addf1e8f47cf131904624f49ccc2f` and confirmed the saved F06.4-B and F06.4-C source fingerprints. F06.4-D rejects duplicate configured grants, changed or expired discovery evidence, unauthorized capabilities and selections outside the original OAuth session and workspace.
+- Implemented fixture account-discovery activation in the API fixture, internal database service and fixture harness. The original intent determines the synthetic tenant connection. Control migration 0013 reserves the chosen asset and locks current authorization across tenant commit. The tenant transaction activates the connection and stores its encrypted credential together. The existing disconnect transition deletes its credential.
+- Focused lint, API and worker dependency build, API typecheck, **26/26** unit, **6/6** HTTP and **57/57** PostgreSQL tests passed across two focused database runs. DEV-01 verified all **22** historical migration hashes and clean shutdown of the disposable primary. The [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-d-fixture-persistence-and-activation) records the checks, errors, source fingerprint and evidence.
+- Next action is [F06.4-E security review and full local acceptance](docs/F06.2-HANDOFF.md#f064-e-security-and-acceptance-handoff). B-012, operational redaction, Meta policy confirmation, app approvals, independent live security review, B-002 and B-003 remain open.
+
 ## 2026-12-15 · F06.4-C fixture discovery
 
 - Implemented bounded, in-process Page and linked Instagram discovery in the Meta fixtures. Updated the shared test-only exchange and callback to release validated, token-free asset and capability results after control-primary completion authorization. Added focused PostgreSQL/HTTP coverage for workspace isolation, revocation during discovery, independent permission evidence, malformed and late responses, and replay.
