@@ -1,5 +1,12 @@
 # Decisions
 
+## D-026 · Exchange authorization codes only after a committed claim
+
+- **Date** 2026-12-14
+- **Task** F06.3-C
+
+A single committed control-primary claim gates the code exchange. Pin the destination to reviewed provider configuration and require explicit validated granted scopes. Discard the synthetic grant within the private adapter. Use fresh authorization after a failed or uncertain claim, exchange or completion. [F06.3-D handoff](docs/F06.2-HANDOFF.md#f063-d-handoff)
+
 ## D-025 · Bind synthetic OAuth callbacks to one registered URI
 
 - **Task** F06.3-B

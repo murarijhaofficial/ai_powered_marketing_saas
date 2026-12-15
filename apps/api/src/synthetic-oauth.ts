@@ -20,7 +20,7 @@ const proofLength = 43;
 const uuidLength = 36;
 const envelopeLength = nonceLength + proofLength + 2 * uuidLength + tagLength;
 
-export function configureSyntheticOAuth(env: NodeJS.ProcessEnv) {
+export function configureSyntheticOAuth(env: NodeJS.ProcessEnv, transport?: Parameters<typeof createSyntheticOAuthStore>[3]) {
   const keyHex = env.OAUTH_SYNTHETIC_VERIFIER_KEY;
   const redirectUri = env.OAUTH_SYNTHETIC_REDIRECT_URI;
   if (keyHex === undefined && redirectUri === undefined) return undefined;
@@ -38,7 +38,7 @@ export function configureSyntheticOAuth(env: NodeJS.ProcessEnv) {
   try {
     const stateKey = createSecretKey(createHmac("sha256", verifierKey)
       .update("marketing-saas/synthetic-oauth-state/v1").digest());
-    const store = createSyntheticOAuthStore(env, { provider, issuer, redirectUri }, verifierKey);
+    const store = createSyntheticOAuthStore(env, { provider, issuer, redirectUri }, verifierKey, transport);
     return { store, registry, stateKey, redirectUri, callbackHost: redirect.host };
   } finally {
     verifierKey.fill(0);
@@ -93,7 +93,7 @@ export function createSyntheticOAuthRouter(auth: AuthOptions, oauth: SyntheticOA
     const destination = new URL("/authorize", issuer);
     destination.search = new URLSearchParams({ response_type: "code", client_id: "synthetic",
       redirect_uri: redirectUri, state: seal(intent.state, organizationId, workspaceId, sessionDigest),
-      code_challenge: intent.challenge, code_challenge_method: intent.challengeMethod }).toString();
+      scope: "profile", code_challenge: intent.challenge, code_challenge_method: intent.challengeMethod }).toString();
     response.json({ authorizationUrl: destination.href });
   });
 
@@ -115,8 +115,9 @@ export function createSyntheticOAuthRouter(auth: AuthOptions, oauth: SyntheticOA
       response.json({ status: "denied" });
       return;
     }
-    const intentId = await store.claim(scope, { provider, issuer, redirectUri, state });
-    if (!intentId || !await store.finish(scope, intentId, "completed")) return invalid(response);
+    if (!await store.exchange(scope, { provider, issuer, redirectUri, state, code: params.get("code")! })) {
+      return error(response, 400, "INVALID_REQUEST", "OAuth authorization unavailable. Start a new authorization.");
+    }
     response.json({ status: "completed" });
   });
 

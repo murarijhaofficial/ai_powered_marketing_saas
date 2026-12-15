@@ -3,9 +3,15 @@ import { createPrimaryConnection } from "./connection.ts";
 import { failure } from "./errors.ts";
 import { createOAuthTransactionStore } from "./oauth-transactions.ts";
 import type { OAuthProviderBinding } from "./oauth-transactions.ts";
+import { createSyntheticCodeExchange } from "./oauth-token-exchange.ts";
+import type { OAuthTokenTransport } from "./oauth-token-exchange.ts";
+
+const fixtureTransport: OAuthTokenTransport = async () => Response.json({ access_token: "synthetic-access",
+  token_type: "Bearer", expires_in: 60, scope: "profile", account_id: "synthetic-account" });
 
 /** Test-only access to the private transaction store on a disposable control primary. */
-export function createSyntheticOAuthStore(env: NodeJS.ProcessEnv, binding: OAuthProviderBinding, verifierKey: Uint8Array) {
+export function createSyntheticOAuthStore(env: NodeJS.ProcessEnv, binding: OAuthProviderBinding, verifierKey: Uint8Array,
+  transport: OAuthTokenTransport = fixtureTransport) {
   if (process.env.NODE_ENV !== "test" || env.NODE_ENV !== "test" || binding.provider !== "synthetic") {
     throw failure("configuration");
   }
@@ -15,11 +21,8 @@ export function createSyntheticOAuthStore(env: NodeJS.ProcessEnv, binding: OAuth
   const store = createOAuthTransactionStore(control, binding, verifierKey);
   return {
     start: store.start,
-    async claim(...args: Parameters<typeof store.claim>) {
-      return (await store.claim(...args))?.intentId ?? null;
-    },
+    exchange: createSyntheticCodeExchange(store, binding, transport),
     cancel: store.cancel,
-    finish: store.finish,
     close: control.close,
   };
 }

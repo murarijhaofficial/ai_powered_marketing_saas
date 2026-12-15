@@ -229,7 +229,20 @@ test("OAuth intents on a restricted control primary", async (t) => {
     const redirectUri = "https://" + host + path;
     const configuration = { NODE_ENV: "test", DATABASE_URL: url("control_runtime"),
       OAUTH_SYNTHETIC_VERIFIER_KEY: randomBytes(32).toString("hex"), OAUTH_SYNTHETIC_REDIRECT_URI: redirectUri };
-    const oauth = configureSyntheticOAuth(configuration);
+    const accessToken = "synthetic-access-no-leak";
+    const refreshToken = "synthetic-refresh-no-leak";
+    const providerSecret = "synthetic-provider-secret-no-leak";
+    const requests = [];
+    let checkClaim;
+    let failExchange = false;
+    const oauth = configureSyntheticOAuth(configuration, async (request) => {
+      const fields = new URLSearchParams(request.body);
+      requests.push(fields);
+      await checkClaim?.();
+      if (failExchange) throw new Error(`${request.body} ${accessToken} ${refreshToken} ${providerSecret}`);
+      return Response.json({ access_token: accessToken, refresh_token: refreshToken, token_type: "Bearer", expires_in: 60,
+        scope: "profile", account_id: "synthetic-account" });
+    });
     http.after(() => oauth.store.close());
     const auth = { store: createAuthStore(control), config: { NODE_ENV: "test", AUTH_ORIGIN: origin,
       AUTH_RATE_LIMIT_KEY: randomBytes(32).toString("hex"), AUTH_TRUSTED_PROXIES: ["127.0.0.1"] } };
@@ -265,7 +278,8 @@ test("OAuth intents on a restricted control primary", async (t) => {
       const { rows: [intent] } = await owner.query(
         "select intent_id from control.oauth_audit_events where request_id = $1 and transition = 'started'",
         [response.headers["x-request-id"]]);
-      return { id: intent.intent_id, state: destination.searchParams.get("state") };
+      return { id: intent.intent_id, state: destination.searchParams.get("state"),
+        challenge: destination.searchParams.get("code_challenge") };
     }
     const params = (intent) => new URLSearchParams({ state: intent.state, iss: "https://oauth.synthetic.invalid",
       code: randomBytes(24).toString("base64url") });
@@ -276,8 +290,15 @@ test("OAuth intents on a restricted control primary", async (t) => {
     await http.test("a valid callback completes once and returns a fixed, non-cacheable result", async () => {
       const intent = await start();
       const query = params(intent);
-      const results = await Promise.all([callback(query), callback(query)]);
+      const before = requests.length;
+      checkClaim = async () => assert.deepEqual(await status(intent), { status: "claimed", erased: true });
+      const results = await Promise.all([callback(query), callback(query)]).finally(() => { checkClaim = undefined; });
       assert.deepEqual(results.map((result) => result.status).sort(), [200, 400]);
+      assert.equal(requests.length - before, 1);
+      const fields = requests.at(-1);
+      assert.ok(fields.get("code") === query.get("code"));
+      assert.ok(hash(fields.get("code_verifier")).digest("base64url") === intent.challenge);
+      assert.equal(fields.get("redirect_uri"), redirectUri);
       const result = results.find((item) => item.status === 200);
       assert.deepEqual(JSON.parse(result.text), { status: "completed" });
       assert.equal(result.headers["cache-control"], "no-store");
@@ -290,6 +311,7 @@ test("OAuth intents on a restricted control primary", async (t) => {
     });
 
     await http.test("state, session, issuer, provider and registered callback substitutions leave the intent pending", async () => {
+      const before = requests.length;
       const intent = await start();
       const query = params(intent);
       const invalidState = new URLSearchParams(query);
@@ -306,6 +328,7 @@ test("OAuth intents on a restricted control primary", async (t) => {
       assert.equal((await callback(query, { headers: { "X-Forwarded-Proto": "http" } })).status, 400);
       assert.equal((await callback(query, { method: "HEAD" })).status, 400);
       assert.deepEqual(await status(intent), { status: "pending", erased: false });
+      assert.equal(requests.length, before);
       await owner.query("update control.auth_sessions set selected_workspace_id = $1 where token_digest = $2",
         [otherWorkspace, sessions[0]]);
       assert.equal((await callback(query)).status, 200);
@@ -315,7 +338,7 @@ test("OAuth intents on a restricted control primary", async (t) => {
       const intent = await start();
       const query = params(intent);
       for (const extra of ["&state=duplicate", "&iss=duplicate", "&code=duplicate", "&error=access_denied",
-        "&redirect_uri=elsewhere", "&return_to=elsewhere", "&", "&%63ode=duplicate"]) {
+        "&redirect_uri=elsewhere", "&token_endpoint=http://127.0.0.1/token", "&return_to=elsewhere", "&", "&%63ode=duplicate"]) {
         assert.equal((await callback(query + extra)).status, 400);
       }
       query.delete("code");
@@ -324,6 +347,34 @@ test("OAuth intents on a restricted control primary", async (t) => {
         assert.equal((await callback(query + malformed)).status, 400);
       }
       assert.deepEqual(await status(intent), { status: "pending", erased: false });
+    });
+
+    await http.test("ambiguous exchange consumes the claim and keeps secrets out of responses, logs and audit", async () => {
+      const intent = await start();
+      const query = params(intent);
+      const before = requests.length;
+      const logs = [];
+      const capture = (...values) => logs.push(values.join(" "));
+      const spies = ["log", "info", "warn", "error"].map((method) => http.mock.method(console, method, capture));
+      failExchange = true;
+      try {
+        const response = await callback(query);
+        const replay = await callback(query);
+        assert.equal(response.status, 400);
+        assert.equal(replay.status, 400);
+        assert.match(response.text, /Start a new authorization/);
+        assert.equal(requests.length - before, 1);
+        assert.deepEqual(await status(intent), { status: "failed", erased: true });
+        const { rows } = await owner.query("select * from control.oauth_audit_events where intent_id = $1 order by occurred_at", [intent.id]);
+        assert.deepEqual(rows.map(({ transition }) => transition), ["started", "claimed", "failed"]);
+        const observable = JSON.stringify([response, replay, rows, logs]);
+        for (const secret of [query.get("code"), requests.at(-1).get("code_verifier"), accessToken, refreshToken, providerSecret]) {
+          assert.ok(!observable.includes(secret), "exchange secret reached a public or audit boundary");
+        }
+      } finally {
+        failExchange = false;
+        for (const spy of spies) spy.mock.restore();
+      }
     });
 
     await http.test("provider denial and authenticated cancellation erase the verifier and reject replay", async () => {

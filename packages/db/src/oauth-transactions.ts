@@ -30,6 +30,8 @@ export type OAuthClaim = Readonly<{
   intentId: string;
   /** Sensitive. Keep inside the eventual exchange adapter. */
   verifier: string;
+  /** Conservative monotonic deadline covering both the intent and session. */
+  deadline: number;
 }>;
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -120,7 +122,7 @@ export function createOAuthTransactionStore(control: DatabaseConnection, binding
           verifier.fill(0);
         }
       });
-      return claim && performance.now() < claim.deadline ? { intentId: claim.intentId, verifier: claim.verifier } : null;
+      return claim && performance.now() < claim.deadline ? claim : null;
     },
     async cancel(scope: OAuthWorkspaceSession, state: string) {
       if (typeof state !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(state)) return false;

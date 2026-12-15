@@ -1,0 +1,149 @@
+import type { createOAuthTransactionStore, OAuthClaim, OAuthProviderBinding, OAuthWorkspaceSession } from "./oauth-transactions.ts";
+import { failure } from "./errors.ts";
+
+type TransactionStore = Pick<ReturnType<typeof createOAuthTransactionStore>, "claim" | "finish">;
+type Callback = OAuthProviderBinding & Readonly<{ state: string; code: string }>;
+type TokenPolicy = Readonly<{
+  endpoint: string;
+  clientId: string;
+  allowedScopes: readonly string[];
+  requiredScopes: readonly string[];
+  requiredFields: Readonly<Record<string, (value: unknown) => boolean>>;
+}>;
+
+export type OAuthTokenTransport = (request: Readonly<{
+  url: string;
+  method: "POST";
+  redirect: "error";
+  headers: Readonly<Record<string, string>>;
+  body: string;
+  signal: AbortSignal;
+}>) => Promise<Response>;
+
+type TokenGrant = Readonly<{
+  accessToken: string;
+  refreshToken: string | undefined;
+  tokenType: "Bearer";
+  expiresInSeconds: number;
+  scopes: readonly string[];
+}>;
+
+const maxResponseBytes = 16_384;
+const maxTimeoutMs = 5_000;
+const maxExpirySeconds = 86_400;
+const coreFields = new Set(["access_token", "refresh_token", "token_type", "expires_in", "scope"]);
+const acceptedJson = /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i;
+
+function parseGrant(body: string, policy: TokenPolicy): TokenGrant | null {
+  const value: unknown = JSON.parse(body);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const fields = value as Record<string, unknown>;
+  if (Object.values(fields).some((field) => typeof field === "object")) return null;
+  // With nested objects and arrays excluded, JSON string tokens followed by ':' are member names.
+  const names = [...body.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/gu)]
+    .filter((match) => match[1]).map((match) => JSON.parse(match[0].slice(0, -match[1]!.length)) as string);
+  if (new Set(names).size !== names.length || Object.keys(fields).some((name) =>
+    !coreFields.has(name) && !Object.hasOwn(policy.requiredFields, name))) return null;
+
+  const { access_token, refresh_token, token_type, expires_in, scope } = fields;
+  if (typeof access_token !== "string" || access_token.length > 4096 || !/^[A-Za-z0-9._~+/-]+=*$/.test(access_token) ||
+      (refresh_token !== undefined && (typeof refresh_token !== "string" || !/^[\x21-\x7e]{1,4096}$/.test(refresh_token))) ||
+      typeof token_type !== "string" || !/^bearer$/i.test(token_type) ||
+      typeof expires_in !== "number" || !Number.isSafeInteger(expires_in) || expires_in < 1 || expires_in > maxExpirySeconds ||
+      typeof scope !== "string" || !/^[\x21\x23-\x5b\x5d-\x7e]+(?: [\x21\x23-\x5b\x5d-\x7e]+)*$/.test(scope)) return null;
+  const scopes = scope.split(" ");
+  if (new Set(scopes).size !== scopes.length || scopes.some((item) => !policy.allowedScopes.includes(item)) ||
+      policy.requiredScopes.some((item) => !scopes.includes(item)) ||
+      Object.entries(policy.requiredFields).some(([name, validate]) => !Object.hasOwn(fields, name) || !validate(fields[name]))) return null;
+  return { accessToken: access_token, refreshToken: refresh_token, tokenType: "Bearer", expiresInSeconds: expires_in, scopes };
+}
+
+async function readGrant(response: Response, policy: TokenPolicy, signal: AbortSignal) {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  const bytes = new Uint8Array(maxResponseBytes);
+  let length = 0;
+  try {
+    const declared = response.headers.get("content-length");
+    if (signal.aborted || response.status !== 200 || response.redirected ||
+        (response.url && response.url !== policy.endpoint) || !acceptedJson.test(response.headers.get("content-type") ?? "") ||
+        (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxResponseBytes))) return null;
+    while (true) {
+      const chunk = await reader.read();
+      if (signal.aborted) return null;
+      if (chunk.done) break;
+      if (chunk.value.byteLength > bytes.length - length) return null;
+      bytes.set(chunk.value, length);
+      length += chunk.value.byteLength;
+    }
+    if (declared !== null && Number(declared) !== length) return null;
+    return parseGrant(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)), policy);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+    bytes.fill(0);
+  }
+}
+
+async function exchangeGrant(policy: TokenPolicy, redirectUri: string, claim: OAuthClaim, code: string,
+  transport: OAuthTokenTransport, timeoutMs: number) {
+  const deadline = Math.min(claim.deadline, performance.now() + timeoutMs);
+  if (!(deadline > performance.now())) return false;
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => { abort.abort(); resolve(null); }, Math.ceil(deadline - performance.now()));
+    });
+    const request = async () => {
+      const body = new URLSearchParams({ grant_type: "authorization_code", client_id: policy.clientId,
+        code, code_verifier: claim.verifier, redirect_uri: redirectUri }).toString();
+      const response = await transport({ url: policy.endpoint, method: "POST", redirect: "error", body, signal: abort.signal,
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" } });
+      return readGrant(response, policy, abort.signal);
+    };
+    return !!(await Promise.race([timeout, request()])) && performance.now() < deadline;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
+
+const syntheticIssuer = "https://oauth.synthetic.invalid";
+const syntheticPolicy: TokenPolicy = {
+  endpoint: `${syntheticIssuer}/token`,
+  clientId: "synthetic",
+  allowedScopes: ["profile"],
+  requiredScopes: ["profile"],
+  requiredFields: { account_id: (value) => typeof value === "string" && /^[a-z0-9_-]{1,64}$/.test(value) },
+};
+
+/** Private exchange boundary. Only the pinned, non-resolving synthetic provider has a transport. */
+export function createSyntheticCodeExchange(store: TransactionStore, binding: OAuthProviderBinding,
+  transport: OAuthTokenTransport, timeoutMs = maxTimeoutMs) {
+  const { provider, issuer, redirectUri } = binding;
+  if (process.env.NODE_ENV !== "test" || provider !== "synthetic" || issuer !== syntheticIssuer ||
+      typeof transport !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs) {
+    throw failure("configuration");
+  }
+  return async function exchange(scope: OAuthWorkspaceSession, callback: Callback): Promise<boolean> {
+    const { code, state } = callback;
+    if (process.env.NODE_ENV !== "test" || callback.provider !== provider || callback.issuer !== issuer ||
+        callback.redirectUri !== redirectUri || typeof code !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return false;
+    try {
+      // Claim commits before verifier use. A lost commit acknowledgment never reaches transport.
+      const claim = await store.claim(scope, { state, provider, issuer, redirectUri });
+      if (!claim) return false;
+      const accepted = await exchangeGrant(syntheticPolicy, redirectUri, claim, code, transport, timeoutMs);
+      const finished = await store.finish(scope, claim.intentId, accepted ? "completed" : "failed");
+      return accepted && finished;
+    } catch {
+      return false;
+    }
+  };
+}

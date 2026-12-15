@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · F06.3-C secure token exchange
+
+- Implemented the private exchange framework on `f04/workspace-shell` from `ca8f0594d54e6651c25e1b068e479aedd08a9d97`. The synthetic callback now uses a test-only transport after the committed control-primary claim. Changes cover the exchange, claim deadline, synthetic adapter, callback, focused tests and handoff records.
+- On resumption, all 11 checkout files matched the saved snapshot before handoff edits. The six source and test files matched the saved post-fix run. Reused its passing focused lint, service build, API typecheck, unit **6/6** and PostgreSQL **15/15** with zero failures, skips, cancellations or todos. Recomputed all **22** migration hashes against the baseline. The [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-c-secure-token-exchange) records the fingerprint, fixture shutdown and [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) recovery.
+- F06.3-C met focused local acceptance. Next action is to review the local F06.3-C commit and apply the [F06.3-D handoff](docs/F06.2-HANDOFF.md#f063-d-handoff) before full local acceptance with the physical standby. Hosted release gates remain open.
+
 ## 2026-12-14 · F06.3-B synthetic OAuth start and callback
 
 - Implemented the test-only API harness and private-store adapter on `f04/workspace-shell` from `0b3b79c0de4a59797cb7a43f43309839bfe4a272`. Changed API wiring, the DB adapter and package entry point, DEV-01 environment isolation, the focused OAuth fixture and handoff records.
