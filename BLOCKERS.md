@@ -16,6 +16,8 @@ F06.3-A encountered `Test-Path : Access is denied` on the existing private fixtu
 
 F06.3-B reproduced the CIM restriction and used the same recovery with a fresh private fixture and the permanent tools. DEV-01 database health verified the primary, focused PostgreSQL tests passed and fast shutdown removed the PID file. No external action is required for this run. [F06.3-B checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth)
 
+F06.3-D could not read the shared fixture directory (`Get-ChildItem : Access to the path 'U:\marketing-saas-test-env' is denied`) and reproduced the CIM access denial. A fresh private fixture used pinned tools copied from the existing installation. The in-memory recovery retained the PID and executable checks, and DEV-01 database health verified the loopback primary and data directory. Fast shutdown succeeded after both runs and the PID file was absent. [F06.3-D checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation)
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |

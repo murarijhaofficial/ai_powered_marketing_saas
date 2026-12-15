@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-15 · F06.3-D security review and acceptance preparation
+
+- Reviewed `f04/workspace-shell` at `530097f06726ae8f69fc22abada53aa52c11256e` against accepted F06.2. Corrected three stale control migration expectations and added focused OAuth regressions for revocation, late results, restore key rotation and redaction. All 22 normalized migration hashes match. The [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation) records the source fingerprint, review boundaries, focused check results and [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) recovery.
+- F06.3-D remains open for [manual full acceptance with the physical standby and dependency audit](docs/F06.2-HANDOFF.md#f063-d-manual-acceptance). Review that evidence before closing the milestone.
+
 ## 2026-12-15 · F06.3-C secure token exchange
 
 - Implemented the private exchange framework on `f04/workspace-shell` from `ca8f0594d54e6651c25e1b068e479aedd08a9d97`. The synthetic callback now uses a test-only transport after the committed control-primary claim. Changes cover the exchange, claim deadline, synthetic adapter, callback, focused tests and handoff records.

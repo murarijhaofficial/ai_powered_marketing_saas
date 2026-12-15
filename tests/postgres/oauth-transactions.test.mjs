@@ -368,13 +368,54 @@ test("OAuth intents on a restricted control primary", async (t) => {
         const { rows } = await owner.query("select * from control.oauth_audit_events where intent_id = $1 order by occurred_at", [intent.id]);
         assert.deepEqual(rows.map(({ transition }) => transition), ["started", "claimed", "failed"]);
         const observable = JSON.stringify([response, replay, rows, logs]);
-        for (const secret of [query.get("code"), requests.at(-1).get("code_verifier"), accessToken, refreshToken, providerSecret]) {
+        for (const secret of [path + "?" + query, intent.state, query.get("code"), requests.at(-1).get("code_verifier"),
+          accessToken, refreshToken, providerSecret]) {
           assert.ok(!observable.includes(secret), "exchange secret reached a public or audit boundary");
         }
       } finally {
         failExchange = false;
         for (const spy of spies) spy.mock.restore();
       }
+    });
+
+    await http.test("authorization revoked during transport prevents completion even after access returns", async () => {
+      const intent = await start();
+      const query = params(intent);
+      const before = requests.length;
+      checkClaim = async () => {
+        assert.deepEqual(await status(intent), { status: "claimed", erased: true });
+        await owner.query("update control.organization_memberships set revoked_at = clock_timestamp() where organization_id = $1 and actor_id = $2", [org, actor]);
+      };
+      try {
+        const response = await callback(query);
+        assert.equal(response.status, 400);
+        assert.match(response.text, /Start a new authorization/);
+        assert.deepEqual(await status(intent), { status: "claimed", erased: true });
+      } finally {
+        checkClaim = undefined;
+        await owner.query("update control.organization_memberships set revoked_at = null where organization_id = $1 and actor_id = $2", [org, actor]);
+      }
+      assert.equal((await callback(query)).status, 400);
+      assert.equal(requests.length - before, 1);
+      assert.deepEqual(await status(intent), { status: "claimed", erased: true });
+    });
+
+    await http.test("a new key rejects restored state for exchange, denial and cancellation", async (restore) => {
+      const intent = await start();
+      const rotated = configureSyntheticOAuth({ ...configuration, OAUTH_SYNTHETIC_VERIFIER_KEY: randomBytes(32).toString("hex") },
+        async () => { requests.push("unexpected transport"); throw new Error("Unexpected exchange"); });
+      restore.after(() => rotated.store.close());
+      const address = await listen(restore, createServer(createApp(async () => true, auth, undefined, undefined, undefined, rotated)));
+      const before = requests.length;
+      const query = params(intent);
+      assert.equal((await callback(query, { address })).status, 400);
+      query.delete("code");
+      query.set("error", "access_denied");
+      assert.equal((await callback(query, { address })).status, 400);
+      assert.equal((await post("/v1/oauth/synthetic/cancel", { address, headers: { ...writeHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ state: intent.state }) })).status, 400);
+      assert.equal(requests.length, before);
+      assert.deepEqual(await status(intent), { status: "pending", erased: false });
     });
 
     await http.test("provider denial and authenticated cancellation erase the verifier and reject replay", async () => {

@@ -135,3 +135,13 @@ test("ambiguous claims, transport failures and completion failures return only a
     assert.deepEqual(events, expected);
   }
 });
+
+test("a grant delivered after timeout cannot complete the consumed claim", async () => {
+  const late = Promise.withResolvers();
+  const { exchange, events } = setup(() => late.promise, { timeout: 20 });
+  assert.equal(await exchange(), false);
+  late.resolve(Response.json(grant));
+  await new Promise(setImmediate);
+  assert.equal(await exchange(), false);
+  assert.deepEqual(events, ["claimed", "transport", "failed"]);
+});

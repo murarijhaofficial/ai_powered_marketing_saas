@@ -31,7 +31,7 @@
     - [x] F06.3-A Provider-neutral, session-bound OAuth intents and protected PKCE, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state)
     - [x] F06.3-B Authenticated synthetic start and callback, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth)
     - [x] F06.3-C Secure token exchange met focused local acceptance with source-matched synthetic callback and injected transport evidence. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-c-secure-token-exchange)
-    - [ ] F06.3-D Security review and full local acceptance. [Handoff](docs/F06.2-HANDOFF.md#f063-d-handoff)
+    - [ ] F06.3-D Security review recorded. Manual full acceptance and evidence review pending. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation) · [Commands](docs/F06.2-HANDOFF.md#f063-d-manual-acceptance)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.
