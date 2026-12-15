@@ -1,5 +1,17 @@
 # Progress
 
+## 2026-12-15 · F06.4-B restricted Meta OAuth fixture
+
+- Applied [D-029](DECISIONS.md#d-029--allow-only-an-isolated-meta-oauth-fixture) on `f04/workspace-shell` from `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30`. Added the in-process fixture and PostgreSQL/HTTP regressions, reused the common synthetic route and exchange boundaries, and added a fixture configuration denial case.
+- Focused lint, service dependency build and API typecheck passed. Unit **12/12**, HTTP integration **6/6** and loopback PostgreSQL **23/23** passed with no failures, skips, cancellations or todos. All **22** migration hashes match. The [checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-restricted-meta-oauth-fixture) records files, tested-source fingerprint and DEV-01 evidence. [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) required the known local process-inspection recovery.
+- Next action is maintainer review of the F06.4-B local revision before the separate F06.4-C persistence design review. B-012 remains open for live compatibility. Current Meta policy confirmation, app approvals, independent live security review and hosted gates remain open. Full acceptance remains due at F06.4-D. [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision) · [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) · [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness)
+
+## 2026-12-15 · F06.4-B OAuth compatibility review
+
+- Reviewed accepted F06.4-A at `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30` on `f04/workspace-shell`. The documented Meta web flow leaves S256 and callback issuer support unverified. Adapter implementation is paused at [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision).
+- Verified all 22 migration hashes with the pinned DEV-01 helper and matched the eight paths in the F06.4-A tested-source fingerprint. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-compatibility-review) for evidence and pending checks.
+- Updated the progress, task, blocker, checkpoint and handoff records. Next action is a documented maintainer decision on the [Meta fixture security contract](docs/F06.2-HANDOFF.md#f064-b-compatibility-decision).
+
 ## 2026-12-15 · F06.4-A Meta provider contract and approvals
 
 - Reviewed the F06.3 closure on `f04/workspace-shell` at `77a87b99eb6b56f62218ea29e6d3a2ae74b154fb`. Added disabled Meta registry metadata and permission mapping, inert API configuration and synthetic fixture tests. Official Meta references and release gates are recorded in the [Meta contract](docs/F06.2-HANDOFF.md#f064-a-meta-provider-contract).

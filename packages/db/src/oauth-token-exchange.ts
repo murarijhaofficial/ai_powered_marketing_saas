@@ -123,11 +123,20 @@ const syntheticPolicy: TokenPolicy = {
   requiredFields: { account_id: (value) => typeof value === "string" && /^[a-z0-9_-]{1,64}$/.test(value) },
 };
 
-/** Private exchange boundary. Only the pinned, non-resolving synthetic provider has a transport. */
+/** Exchange for the existing pinned synthetic provider. */
 export function createSyntheticCodeExchange(store: TransactionStore, binding: OAuthProviderBinding,
   transport: OAuthTokenTransport, timeoutMs = maxTimeoutMs) {
+  if (binding.provider !== "synthetic" || binding.issuer !== syntheticIssuer) throw failure("configuration");
+  return createFixtureCodeExchange(store, binding, syntheticPolicy, transport, timeoutMs);
+}
+
+/** Internal bounded exchange for test fixtures with pinned, non-resolving destinations. */
+export function createFixtureCodeExchange(store: TransactionStore, binding: OAuthProviderBinding,
+  policy: TokenPolicy, transport: OAuthTokenTransport, timeoutMs = maxTimeoutMs) {
   const { provider, issuer, redirectUri } = binding;
-  if (process.env.NODE_ENV !== "test" || provider !== "synthetic" || issuer !== syntheticIssuer ||
+  const endpoint = URL.parse(policy.endpoint);
+  if (process.env.NODE_ENV !== "test" || !endpoint || endpoint.protocol !== "https:" ||
+      !endpoint.hostname.endsWith(".invalid") || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
       typeof transport !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs) {
     throw failure("configuration");
   }
@@ -137,9 +146,9 @@ export function createSyntheticCodeExchange(store: TransactionStore, binding: OA
         callback.redirectUri !== redirectUri || typeof code !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return false;
     try {
       // Claim commits before verifier use. A lost commit acknowledgment never reaches transport.
-      const claim = await store.claim(scope, { state, provider, issuer, redirectUri });
+      const claim = await store.claim(scope, { state, provider, issuer: callback.issuer, redirectUri });
       if (!claim) return false;
-      const accepted = await exchangeGrant(syntheticPolicy, redirectUri, claim, code, transport, timeoutMs);
+      const accepted = await exchangeGrant(policy, redirectUri, claim, code, transport, timeoutMs);
       const finished = await store.finish(scope, claim.intentId, accepted ? "completed" : "failed");
       return accepted && finished;
     } catch {

@@ -10,9 +10,11 @@ import { createOAuthTransactionStore } from "../../packages/db/dist/oauth-transa
 import { createAuthStore } from "../../packages/db/dist/auth.js";
 import { createApp } from "../../apps/api/dist/app.js";
 import { configureSyntheticOAuth } from "../../apps/api/dist/synthetic-oauth.js";
+import { createMetaOAuthFixture } from "../fixtures/meta-oauth.mjs";
 import { listen } from "../http.mjs";
 
 const { Client } = createRequire(new URL("../../packages/db/package.json", import.meta.url))("pg");
+const express = createRequire(new URL("../../apps/api/package.json", import.meta.url))("express");
 const hash = (value) => createHash("sha256").update(value);
 
 test("OAuth intents on a restricted control primary", async (t) => {
@@ -214,6 +216,182 @@ test("OAuth intents on a restricted control primary", async (t) => {
       where table_schema = 'control' and table_name = 'oauth_audit_events' order by ordinal_position`);
     assert.deepEqual(audit.rows.map(({ column_name }) => column_name),
       ["id", "occurred_at", "request_id", "intent_id", "actor_id", "organization_id", "workspace_id", "provider", "transition"]);
+  });
+
+  await t.test("restricted Meta fixture uses the common OAuth transaction boundary", async (fixtureTest) => {
+    const priorMode = process.env.NODE_ENV;
+    process.env.NODE_ENV = "test";
+    fixtureTest.after(() => {
+      if (priorMode === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = priorMode;
+    });
+    const origin = "https://meta-browser.fixture.invalid";
+    const auth = { store: createAuthStore(control), config: { NODE_ENV: "test", AUTH_ORIGIN: origin,
+      AUTH_RATE_LIMIT_KEY: randomBytes(32).toString("hex"), AUTH_TRUSTED_PROXIES: ["127.0.0.1"] } };
+    const options = { auth, control, key: randomBytes(32) };
+    const startPath = `/v1/organizations/${org}/workspaces/${workspace}/oauth/meta/start`;
+    async function mount(subtest, settings = {}) {
+      const fixture = createMetaOAuthFixture({ ...options, ...settings });
+      const app = express();
+      app.set("trust proxy", ["127.0.0.1"]);
+      app.use((_request, response, next) => {
+        response.set("X-Request-Id", randomUUID()).set("Cache-Control", "no-store");
+        next();
+      });
+      app.use(fixture.router);
+      app.use(createApp(async () => true, auth));
+      return { ...fixture, base: await listen(subtest, createServer(app)) };
+    }
+    function send(fixture, path, { method = "GET", session = 0, headers = {} } = {}) {
+      return new Promise((resolve, reject) => {
+        const outgoing = request(fixture.base + path, { method, headers: {
+          Host: fixture.callbackHost, "X-Forwarded-Proto": "https", Cookie: "__Host-session=" + tokens[session],
+          Origin: origin, "X-CSRF-Protection": "1", ...headers,
+        } }, async (response) => {
+          try {
+            const text = await Array.fromAsync(response);
+            resolve({ status: response.statusCode, headers: response.headers, body: JSON.parse(Buffer.concat(text)) });
+          } catch (error) {
+            reject(error);
+          }
+        });
+        outgoing.on("error", reject);
+        outgoing.end();
+      });
+    }
+    async function start(fixture) {
+      const result = await send(fixture, startPath, { method: "POST" });
+      assert.equal(result.status, 200);
+      return new URL(result.body.authorizationUrl);
+    }
+    const callback = (fixture, query, options) => send(fixture, fixture.callbackPath + "?" + query, options);
+
+    await fixtureTest.test("requires exact authorization parameters and issuer, then completes once", async (subtest) => {
+      let exchanges = 0;
+      const fixture = await mount(subtest, { onExchange: () => { exchanges++; } });
+      const url = await start(fixture);
+      assert.equal(url.origin + url.pathname, "https://meta-login.fixture.invalid/v26.0/dialog/oauth");
+      assert.deepEqual(Object.keys(Object.fromEntries(url.searchParams)).sort(), [
+        "client_id", "code_challenge", "code_challenge_method", "config_id", "redirect_uri", "response_type", "state",
+      ]);
+      assert.equal(url.searchParams.get("client_id"), "101");
+      assert.equal(url.searchParams.get("config_id"), "202");
+      assert.equal(url.searchParams.get("redirect_uri"), "https://" + fixture.callbackHost + fixture.callbackPath);
+      for (const [name, value] of [["code_challenge_method", "plain"], ["code_challenge", "bad"],
+        ["config_id", "303"], ["redirect_uri", "https://wrong.fixture.invalid/callback"]]) {
+        const altered = new URL(url);
+        altered.searchParams.set(name, value);
+        assert.throws(() => fixture.authorize(altered), /Invalid Meta fixture authorization/);
+      }
+      const missingPkce = new URL(url);
+      missingPkce.searchParams.delete("code_challenge_method");
+      assert.throws(() => fixture.authorize(missingPkce), /Invalid Meta fixture authorization/);
+      assert.throws(() => fixture.authorize(url.href.replace(url.hostname, "wrong.fixture.invalid")),
+        /Invalid Meta fixture authorization/);
+
+      const query = fixture.authorize(url);
+      const missing = new URLSearchParams(query);
+      missing.delete("iss");
+      const wrong = new URLSearchParams(query);
+      wrong.set("iss", "https://www.facebook.com");
+      const duplicate = new URLSearchParams(query);
+      duplicate.append("iss", query.get("iss"));
+      for (const invalid of [missing, wrong, duplicate]) assert.equal((await callback(fixture, invalid)).status, 400);
+      assert.equal((await callback(fixture, query, { session: 1 })).status, 400);
+      assert.equal((await callback(fixture, query, { headers: { "X-Forwarded-Proto": "http" } })).status, 400);
+      assert.equal((await callback(fixture, query, { headers: { Host: "wrong.fixture.invalid" } })).status, 400);
+      assert.equal((await send(fixture, fixture.callbackPath + "/?" + query)).status, 404);
+      const other = await mount(subtest, { configId: "303" });
+      assert.equal((await callback(other, query)).status, 400);
+      assert.equal(exchanges, 0);
+      const results = await Promise.all([callback(fixture, query), callback(fixture, query)]);
+      assert.deepEqual(results.map(({ status }) => status).sort(), [200, 400]);
+      const completed = results.find(({ status }) => status === 200);
+      assert.deepEqual(completed.body, { status: "completed" });
+      assert.equal(completed.headers["cache-control"], "no-store");
+      assert.equal(exchanges, 1);
+    });
+
+    await fixtureTest.test("rejects invalid verifier binding, expired code and downgrade after claim", async (subtest) => {
+      let exchanges = 0;
+      const fixture = await mount(subtest, { onExchange: () => { exchanges++; } });
+      const first = await start(fixture);
+      const changed = new URL(first);
+      changed.searchParams.set("code_challenge", randomBytes(32).toString("base64url"));
+      const wrongVerifier = fixture.authorize(changed);
+      assert.equal((await callback(fixture, wrongVerifier)).status, 400);
+      assert.equal((await callback(fixture, fixture.authorize(first))).status, 400);
+      const expired = fixture.authorize(await start(fixture), { expiresInMs: 0 });
+      assert.equal((await callback(fixture, expired)).status, 400);
+      const deniedUrl = await start(fixture);
+      assert.deepEqual((await callback(fixture, fixture.authorize(deniedUrl, { denied: true }))).body, { status: "denied" });
+      assert.equal((await callback(fixture, fixture.authorize(deniedUrl))).status, 400);
+      assert.equal(exchanges, 0);
+    });
+
+    await fixtureTest.test("independently rejects missing requested, granted and approved permissions", async (subtest) => {
+      for (const property of ["requested", "granted", "approved"]) {
+        let exchanges = 0;
+        const fixture = await mount(subtest, { [property]: [], onExchange: () => { exchanges++; } });
+        const query = fixture.authorize(await start(fixture));
+        assert.equal((await callback(fixture, query)).status, 400);
+        assert.equal(exchanges, 0);
+        assert.equal((await callback(fixture, query)).status, 400);
+      }
+    });
+
+    await fixtureTest.test("rejects substituted endpoints, malformed app evidence and uncertain results without retry", async (subtest) => {
+      const privateValue = "fixture-token-and-url-sentinel";
+      const grant = (appId) => Response.json({ app_id: appId, account_id: "fixture-user", token_type: "Bearer",
+        expires_in: 60, access_token: privateValue, scope: "pages_show_list" });
+      const cases = [
+        () => Object.defineProperty(grant("101"), "url", { value: "https://wrong.fixture.invalid/" + privateValue }),
+        () => grant("999"),
+        () => new Response("{", { headers: { "Content-Type": "application/json" } }),
+        () => { throw new Error("https://meta-graph.fixture.invalid/token?" + privateValue); },
+        async () => { await setTimeout(100); return grant("101"); },
+      ];
+      for (const result of cases) {
+        let exchanges = 0;
+        let dispatched;
+        const fixture = await mount(subtest, { timeoutMs: 35, onExchange: (request) => {
+          exchanges++;
+          dispatched = request;
+          return result();
+        } });
+        const url = await start(fixture);
+        const query = fixture.authorize(url);
+        const rejected = await callback(fixture, query);
+        assert.equal(rejected.status, 400);
+        assert.doesNotMatch(JSON.stringify(rejected.body), /fixture-token-and-url-sentinel|fixture\.invalid/);
+        assert.equal((await callback(fixture, fixture.authorize(url))).status, 400);
+        assert.equal(exchanges, 1);
+        assert.equal(dispatched.url, "https://meta-graph.fixture.invalid/v26.0/oauth/access_token");
+        assert.equal(dispatched.redirect, "error");
+        assert.ok(dispatched.signal.aborted);
+        const audit = await owner.query("select * from control.oauth_audit_events where request_id = $1",
+          [rejected.headers["x-request-id"]]);
+        assert.deepEqual(audit.rows.map(({ transition }) => transition).sort(), ["claimed", "failed"]);
+        assert.ok(!JSON.stringify(audit.rows).includes(privateValue));
+      }
+    });
+
+    await fixtureTest.test("keeps normal API isolated and denies a mounted fixture in production", async (subtest) => {
+      const fixture = await mount(subtest);
+      const query = fixture.authorize(await start(fixture));
+      const normal = { ...fixture, base: await listen(subtest, createServer(createApp(async () => true, auth))) };
+      assert.equal((await send(normal, startPath, { method: "POST" })).status, 404);
+      assert.equal((await callback(normal, query)).status, 404);
+      process.env.NODE_ENV = "production";
+      try {
+        assert.throws(() => createMetaOAuthFixture(options), /Meta fixture requires test mode/);
+        assert.throws(() => fixture.authorize("synthetic"), /Meta fixture requires test mode/);
+        assert.equal((await send(fixture, startPath, { method: "POST" })).status, 404);
+        assert.equal((await callback(fixture, query)).status, 404);
+      } finally {
+        process.env.NODE_ENV = "test";
+      }
+    });
   });
 
   await t.test("synthetic start and callback over HTTP", async (http) => {

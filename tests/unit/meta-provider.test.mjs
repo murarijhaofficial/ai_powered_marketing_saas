@@ -30,7 +30,7 @@ test("Meta rejects partial configuration, invalid IDs, and endpoint or activatio
     assert.throws(() => readMetaOAuthEnv({ ...fixture, PROVIDER_META_APP_ID: invalid }), /PROVIDER_META_APP_ID/);
     assert.throws(() => readMetaOAuthEnv({ ...fixture, PROVIDER_META_LOGIN_CONFIG_ID: invalid }), /PROVIDER_META_LOGIN_CONFIG_ID/);
   }
-  for (const name of ["ENABLED", "GRAPH_VERSION", "TOKEN_ENDPOINT", "APP_SECRET"]) {
+  for (const name of ["ENABLED", "GRAPH_VERSION", "TOKEN_ENDPOINT", "APP_SECRET", "FIXTURE_TRANSPORT"]) {
     assert.throws(() => readMetaOAuthEnv({ ...fixture, [`PROVIDER_META_${name}`]: "private-sentinel" }), {
       message: "Invalid environment variables: PROVIDER_META_* contains unsupported settings",
     });

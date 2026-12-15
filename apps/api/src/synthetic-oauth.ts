@@ -48,8 +48,38 @@ export function configureSyntheticOAuth(env: NodeJS.ProcessEnv, transport?: Para
 export type SyntheticOAuth = NonNullable<ReturnType<typeof configureSyntheticOAuth>>;
 
 export function createSyntheticOAuthRouter(auth: AuthOptions, oauth: SyntheticOAuth): Router {
+  const { registry, ...fixture } = oauth;
+  return createOAuthFixtureRouter(auth, fixture, {
+    provider, issuer, callbackPath, cancelPath, startPath,
+    enabled: () => !!registry.get(provider)?.authentication.includes("oauth2"),
+    authorizationEndpoint: issuer + "/authorize",
+    authorizationParameters: { client_id: "synthetic", scope: "profile" },
+  });
+}
+
+type FixtureProfile = Readonly<{
+  provider: string;
+  issuer: string;
+  callbackPath: string;
+  cancelPath: string;
+  startPath: string;
+  enabled: () => boolean;
+  authorizationEndpoint: string;
+  authorizationParameters: Readonly<Record<string, string>>;
+}>;
+
+/** Shared by local fixtures. The API only mounts the pinned synthetic profile. */
+export function createOAuthFixtureRouter(auth: AuthOptions, oauth: Omit<SyntheticOAuth, "registry">,
+  profile: FixtureProfile): Router {
+  if (process.env.NODE_ENV !== "test" || auth.config.NODE_ENV !== "test") {
+    throw new Error("OAuth fixtures require test mode");
+  }
   const router = express.Router({ caseSensitive: true, strict: true });
-  const { store, registry, stateKey, redirectUri, callbackHost } = oauth;
+  const { store, stateKey, redirectUri, callbackHost } = oauth;
+  const { provider, issuer, callbackPath, cancelPath, startPath } = profile;
+  router.use((_request, _response, next) => {
+    next(process.env.NODE_ENV === "test" ? undefined : "router");
+  });
   const browser = browserAccess(auth.config.AUTH_ORIGIN, "POST");
   const invalid = (response: Response) => error(response, 400, "INVALID_REQUEST", "Invalid OAuth request.");
 
@@ -85,15 +115,15 @@ export function createSyntheticOAuthRouter(auth: AuthOptions, oauth: SyntheticOA
     const organizationId = readId(request.params.organizationId);
     const workspaceId = readId(request.params.workspaceId);
     if (!organizationId || !workspaceId || request.originalUrl.includes("?")) return invalid(response);
-    if (!registry.get(provider)?.authentication.includes("oauth2")) {
+    if (!profile.enabled()) {
       return error(response, 404, "NOT_FOUND", "Provider unavailable.");
     }
     const intent = await store.start({ sessionDigest, organizationId, workspaceId, requestId: requestId(response) });
     if (!intent) return error(response, 403, "FORBIDDEN", "OAuth authorization unavailable.");
-    const destination = new URL("/authorize", issuer);
-    destination.search = new URLSearchParams({ response_type: "code", client_id: "synthetic",
+    const destination = new URL(profile.authorizationEndpoint);
+    destination.search = new URLSearchParams({ ...profile.authorizationParameters, response_type: "code",
       redirect_uri: redirectUri, state: seal(intent.state, organizationId, workspaceId, sessionDigest),
-      scope: "profile", code_challenge: intent.challenge, code_challenge_method: intent.challengeMethod }).toString();
+      code_challenge: intent.challenge, code_challenge_method: intent.challengeMethod }).toString();
     response.json({ authorizationUrl: destination.href });
   });
 
@@ -104,7 +134,7 @@ export function createSyntheticOAuthRouter(auth: AuthOptions, oauth: SyntheticOA
     }
     const sessionDigest = readSessionDigest(request.headers.cookie);
     if (!sessionDigest) return unauthenticated(response);
-    const params = parseCallback(query);
+    const params = parseCallback(query, issuer);
     if (!params) return invalid(response);
     const intent = open(params.get("state"), sessionDigest);
     if (!intent) return invalid(response);
@@ -115,7 +145,7 @@ export function createSyntheticOAuthRouter(auth: AuthOptions, oauth: SyntheticOA
       response.json({ status: "denied" });
       return;
     }
-    if (!await store.exchange(scope, { provider, issuer, redirectUri, state, code: params.get("code")! })) {
+    if (!await store.exchange(scope, { provider, issuer: params.get("iss")!, redirectUri, state, code: params.get("code")! })) {
       return error(response, 400, "INVALID_REQUEST", "OAuth authorization unavailable. Start a new authorization.");
     }
     response.json({ status: "completed" });
@@ -142,7 +172,7 @@ function splitTarget(request: Request) {
   return queryStart < 0 ? [target, ""] as const : [target.slice(0, queryStart), target.slice(queryStart + 1)] as const;
 }
 
-function parseCallback(query: string) {
+function parseCallback(query: string, issuer: string) {
   if (!query || query.length > 1024) return null;
   const params = new Map<string, string>();
   try {

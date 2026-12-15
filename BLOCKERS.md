@@ -1,5 +1,16 @@
 # Infrastructure blockers
 
+## B-012 · Meta web OAuth compatibility decision
+
+| Field | Detail |
+| --- | --- |
+| Task | F06.4-B |
+| Observed mismatch | The accepted OAuth flow uses S256 and validates a provider-supplied callback `iss`. Meta’s selected manual web contract documents a code and state callback and an app-secret GET exchange. Support for S256 and callback `iss` is unverified. The existing pending-intent schema also requires an encrypted verifier envelope. |
+| Required external action | Obtain current evidence for S256 and provider-supplied callback issuer support in the selected flow, then obtain independent live security review. Confirm current Meta policy, Dashboard requirements and applicable app approvals. |
+| Security constraints | The maintainer approved isolated fixture work on 2026-12-15 under [D-029](DECISIONS.md#d-029--allow-only-an-isolated-meta-oauth-fixture). Require S256 and a matching issuer supplied by the provider. Keep live Meta authorization, exchange and activation disabled. Production configuration cannot enable fixture transport. Preserve all 22 migrations. |
+| Verification | Verify local fixture isolation, production denial, issuer and S256 validation, replay and downgrade rejection. For the independent live review, use [RFC 9700 §§2.1, 2.1.1, 4.4.2 and 4.5](docs/F06.2-HANDOFF.md#f064-b-compatibility-decision). |
+| Status | Open as the live compatibility gate. Fixture work may proceed. |
+
 ## B-011 · Sandbox process inspection for disposable PostgreSQL
 
 | Field | Detail |
@@ -19,6 +30,8 @@ F06.3-B reproduced the CIM restriction and used the same recovery with a fresh p
 F06.3-D could not read the shared fixture directory (`Get-ChildItem : Access to the path 'U:\marketing-saas-test-env' is denied`) and reproduced the CIM access denial. A fresh private fixture used pinned tools copied from the existing installation. The in-memory recovery retained the PID and executable checks, and DEV-01 database health verified the loopback primary and data directory. Fast shutdown succeeded after both runs and the PID file was absent. [F06.3-D checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation)
 
 F06.3 final review reproduced `Get-ChildItem : Access is denied` in the restricted shell. Read-only access in the approved shell recovered the named full-run evidence without changing fixture permissions. Both stop logs recorded success, both server logs recorded shutdown and both PID files were absent. B-011 remains resolved for local acceptance. Hosted fixture and reader verification and hosted recovery remain open under [B-002](#b-002--hosted-f02-fixture-and-reader-verification) and [B-003](#b-003--hosted-neon-recovery-readiness). [F06.3 final checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)
+
+F06.4-B reproduced `Get-CimInstance : Access denied` (HRESULT `0x80041003`). The in-memory recovery retained PID and executable checks and verified the disposable loopback primary role and data directory through DEV-01 database health. Focused PostgreSQL tests passed, fast shutdown succeeded and the PID file was absent. B-011 is resolved for this run. [F06.4-B checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-restricted-meta-oauth-fixture)
 
 ## B-010 · Windows PowerShell full-run test summary decoding
 

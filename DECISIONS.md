@@ -1,5 +1,15 @@
 # Decisions
 
+## D-029 · Allow only an isolated Meta OAuth fixture
+
+- **Date** 2026-12-15
+- **Task** F06.4-B
+- **Baseline** `f04/workspace-shell` at `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30`
+
+The maintainer approves synthetic issuer and S256 behavior inside isolated test fixtures only. Require S256 and a matching issuer supplied in the callback by the provider fixture. Routing, configuration and locally constructed request parameters cannot supply issuer evidence. Fixture results establish simulated behavior only. Missing, mismatched or invalid security properties fail closed without fallback, downgrade or exceptions in the common OAuth checks.
+
+Keep live Meta authorization, exchange and activation disabled. Production settings cannot enable fixture transport. Keep B-012 open for independent live security review and retain current Meta policy confirmation, app approvals and hosted release gates. This decision grants no approval for an alternative live security profile. [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision) · [RFC 9700 review references](docs/F06.2-HANDOFF.md#f064-b-compatibility-decision)
+
 ## D-028 · Use Facebook Login for Business with a pinned Graph version
 
 - **Date** 2026-12-15
