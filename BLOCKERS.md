@@ -6,7 +6,8 @@
 | --- | --- |
 | Task | [F06.4-E acceptance resumption](PROGRESS.md#2026-12-15--f064-e-resumed-local-acceptance) |
 | Observed failure | Saved PostgreSQL TAP stops after a passing F06.2-B credential subtest and omits the closing plan and totals. The retry against the same test root exits 1 with PostgreSQL `42710`, `role "control_migrator" already exists` and `role "shard_migrator" already exists`. Retry evidence is in `U:/marketing-saas-test-env/logs/full-6755fbcf96ea4fd083ca796e21b9b4e3/postgres.log`. |
-| Cause | At 16:51:45 IST (11:21:45 GMT in the server logs) the saved primary log records 60 forcibly closed client sessions and the standby records one, before either server received its fast shutdown request. The original client exit status and initiating event are unknown. Fixture roles left behind by the interrupted suite caused the retry failure. |
+| Original interruption | At 16:51:45 IST (11:21:45 GMT in the server logs), the primary logged 60 forcibly closed client sessions and the standby logged one. Both servers subsequently received fast shutdown requests and shut down cleanly. The initiating event and original client exit status remain unknown. |
+| Retry failure | Fixture roles left behind in the original disposable cluster caused the duplicate-role errors on the same-root retry. Full PostgreSQL acceptance recovered on a fresh private primary and physical standby. |
 | Required external action | None. Retain the interrupted fixture and use a fresh private disposable primary and standby if the suite is interrupted again. |
 | Security constraints | Use the pinned local tools, disposable loopback clusters and physical standby. Keep process exit, TAP and security assertions intact. |
 | Verification | Fresh fixture passed the full sequential PostgreSQL suite **84/84** with streaming, then production build and smoke. Both servers stopped cleanly and both PID files were absent. |

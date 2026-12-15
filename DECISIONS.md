@@ -1,5 +1,13 @@
 # Decisions
 
+## D-032 · Accept F06.4 locally with live release gates open
+
+- **Date** 2026-12-15
+- **Task** F06.4 final maintainer review
+- **Reviewed revision** `c061b1a86b256af96f6ed7e56396eda83435c1aa` on `f04/workspace-shell`
+
+Accept the source-matched DEV-01 evidence for the isolated Meta fixture under D-029 through D-031. The pinned audit exit is accepted on maintainer confirmation. Live provider authorization, persistence and activation remain gated by B-012, Meta policy confirmation, applicable app approvals, independent live security review, operational redaction, restore reconciliation and hosted evidence under B-002 and B-003. [Acceptance and release gates](docs/F06.2-HANDOFF.md#f064-final-maintainer-acceptance)
+
 ## D-031 · Isolate Meta fixture activation
 
 - **Date** 2026-12-15
