@@ -1,5 +1,10 @@
 # Progress
 
+## 2026-12-15 · F06.4-B maintainer review
+
+- Reviewed `da1c2d251966713004981b42628bd67cc00f3f4a` on `f04/workspace-shell` against `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30`. The fixture review passed without code changes. Reused **41/41** passing tests after matching all 14 source hashes and verified all **22** migration hashes. [Review evidence](F06.1-CHECKPOINT.md#2026-12-15--f064-b-maintainer-review)
+- F06.4-C is open at the scope gate. The current handoff assigns it persistence and activation, while the requested scope is fixture-only account discovery. The maintainer must reconcile the handoff and task scope before implementation. B-012, Meta policy confirmation, app approvals, independent live security review and hosted gates remain open. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff) · [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
+
 ## 2026-12-15 · F06.4-B restricted Meta OAuth fixture
 
 - Applied [D-029](DECISIONS.md#d-029--allow-only-an-isolated-meta-oauth-fixture) on `f04/workspace-shell` from `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30`. Added the in-process fixture and PostgreSQL/HTTP regressions, reused the common synthetic route and exchange boundaries, and added a fixture configuration denial case.
