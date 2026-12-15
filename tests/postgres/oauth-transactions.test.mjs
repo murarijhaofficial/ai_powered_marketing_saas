@@ -11,6 +11,7 @@ import { createAuthStore } from "../../packages/db/dist/auth.js";
 import { createApp } from "../../apps/api/dist/app.js";
 import { configureSyntheticOAuth } from "../../apps/api/dist/synthetic-oauth.js";
 import { createMetaOAuthFixture } from "../fixtures/meta-oauth.mjs";
+import { graphRoot } from "../fixtures/meta-discovery.mjs";
 import { listen } from "../http.mjs";
 
 const { Client } = createRequire(new URL("../../packages/db/package.json", import.meta.url))("pg");
@@ -265,6 +266,126 @@ test("OAuth intents on a restricted control primary", async (t) => {
       return new URL(result.body.authorizationUrl);
     }
     const callback = (fixture, query, options) => send(fixture, fixture.callbackPath + "?" + query, options);
+
+    const scopes = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "read_insights",
+      "instagram_basic", "instagram_content_publish", "instagram_manage_insights"];
+    const allPermissions = { requested: scopes, granted: scopes, approved: scopes };
+    const page = { id: "401", tasks: ["CREATE_CONTENT", "ANALYZE"], access_token: "fixture-page-private" };
+    const detail = { id: page.id, instagram_business_account: { id: "501", account_type: "BUSINESS" },
+      ppa_complete: true };
+    const discovery = { organizationId: org, workspaceId: workspace, pages: { data: [page] },
+      details: { [page.id]: detail },
+      assetGrants: [{ pageId: page.id, instagramId: "501", permissions: scopes }] };
+    const discover = async (fixture) => callback(fixture, fixture.authorize(await start(fixture)));
+
+    await fixtureTest.test("returns only validated fixture assets and evaluates capability conditions", async (subtest) => {
+      const reads = [];
+      const fixture = await mount(subtest, { ...allPermissions, discovery: { ...discovery, onRead: (proof) => { reads.push(proof); } } });
+      const result = await discover(fixture);
+      assert.equal(result.status, 200);
+      const capabilities = { account_discovery: true, organic_publishing: true, analytics: true };
+      assert.deepEqual(result.body, { status: "completed", discovery: { assets: [
+        { provider: "facebook", id: "401", capabilities },
+        { provider: "instagram", id: "501", pageId: "401", accountType: "BUSINESS", capabilities },
+      ] } });
+      assert.equal(result.headers["cache-control"], "no-store");
+      assert.deepEqual(reads.map(({ url }) => url), [
+        graphRoot + "/me/accounts?fields=id,tasks,access_token",
+        graphRoot + "/401?fields=id,instagram_business_account,ppa_complete",
+      ]);
+      assert.ok(reads.every(({ method, redirect, signal }) => method === "GET" && redirect === "error" && signal.aborted));
+      const audit = await owner.query("select transition from control.oauth_audit_events where request_id = $1",
+        [result.headers["x-request-id"]]);
+      assert.deepEqual(audit.rows.map(({ transition }) => transition).sort(), ["claimed", "completed"]);
+
+      const second = await mount(subtest, { ...allPermissions, discovery: { ...discovery,
+        pages: { data: [{ ...page, tasks: ["ANALYZE"], access_token: null }] },
+        details: { "401": { ...detail, ppa_complete: false, instagram_business_account: { id: "501", account_type: "CREATOR" } } },
+      } });
+      const assets = (await discover(second)).body.discovery.assets;
+      assert.deepEqual(assets.map(({ accountType, capabilities }) => [accountType, capabilities]), [
+        [undefined, { account_discovery: true, organic_publishing: false, analytics: false }],
+        ["CREATOR", { account_discovery: true, organic_publishing: false, analytics: true }],
+      ]);
+    });
+
+    await fixtureTest.test("requires independent requested, inspected, approved and per-asset grants", async (subtest) => {
+      for (const property of ["requested", "granted", "approved", "asset"]) {
+        const limited = scopes.filter((scope) => scope !== "instagram_basic");
+        const configured = property === "asset" ? { ...discovery,
+          assetGrants: [{ ...discovery.assetGrants[0], permissions: limited }] } : discovery;
+        const fixture = await mount(subtest, { ...allPermissions, [property]: limited, discovery: configured });
+        assert.deepEqual((await discover(fixture)).body.discovery.assets.map(({ provider }) => provider), ["facebook"]);
+      }
+      const fixture = await mount(subtest, { ...allPermissions, discovery, onExchange: () => Response.json({
+        app_id: "101", account_id: "fixture-user", token_type: "Bearer", expires_in: 60,
+        access_token: "fixture-access", scope: "pages_show_list",
+      }) });
+      const assets = (await discover(fixture)).body.discovery.assets;
+      assert.deepEqual(assets, [{ provider: "facebook", id: "401", capabilities: {
+        account_discovery: true, organic_publishing: false, analytics: false,
+      } }]);
+    });
+
+    await fixtureTest.test("rejects malformed, untrusted and late discovery without partial results", async (subtest) => {
+      const cases = [
+        { pages: { data: [page, page] } },
+        { pages: { data: Array(9).fill(page) } },
+        { pages: { data: [{ ...page, id: "../private" }] } },
+        { pages: { data: [{ ...page, tasks: ["CREATE_CONTENT", "CREATE_CONTENT"] }] } },
+        { pages: { data: [page], paging: { next: "https://wrong.fixture.invalid/private" } } },
+        { assetGrants: [] },
+        { details: { "401": { ...detail, id: "402" } } },
+        { details: { "401": { ...detail, instagram_business_account: { id: "502", account_type: "BUSINESS" } } } },
+        { onRead: () => new Response('{"data":[],"data":[]}', { headers: { "Content-Type": "application/json" } }) },
+        { onRead: () => Response.json({ data: [] }, { status: 302 }) },
+        { onRead: () => Object.defineProperty(Response.json({ data: [] }), "url",
+          { value: "https://wrong.fixture.invalid/private" }) },
+        { onRead: () => new Response(" ".repeat(16_385), { headers: { "Content-Type": "application/json" } }) },
+        { onRead: async () => { await setTimeout(80); return Response.json({ data: [] }); } },
+      ];
+      for (const scenario of cases) {
+        const fixture = await mount(subtest, { ...allPermissions, timeoutMs: 40, discovery: { ...discovery, ...scenario } });
+        const query = fixture.authorize(await start(fixture));
+        const result = await callback(fixture, query);
+        assert.equal(result.status, 400);
+        assert.doesNotMatch(JSON.stringify(result.body), /private|fixture\.invalid|assets/);
+        assert.equal((await callback(fixture, query)).status, 400);
+      }
+      for (const [link, instagramId] of [[null, null], [{ id: "501", account_type: "PERSONAL" }, "501"]]) {
+        const fixture = await mount(subtest, { ...allPermissions, discovery: { ...discovery,
+          assetGrants: [{ ...discovery.assetGrants[0], instagramId }],
+          details: { "401": { ...detail, instagram_business_account: link } },
+        } });
+        assert.deepEqual((await discover(fixture)).body.discovery.assets.map(({ provider }) => provider), ["facebook"]);
+      }
+    });
+
+    await fixtureTest.test("fences discovery by workspace, session and current completion authorization", async (subtest) => {
+      let reads = 0;
+      const fixture = await mount(subtest, { ...allPermissions, discovery: { ...discovery, onRead: async ({ url }) => {
+        reads++;
+        if (url.startsWith(graphRoot + "/me/")) {
+          await owner.query("delete from control.auth_sessions where token_digest = $1", [sessions[4]]);
+        }
+      } } });
+      const wrongPath = `/v1/organizations/${otherOrg}/workspaces/${otherWorkspace}/oauth/meta/start`;
+      const wrongStart = await send(fixture, wrongPath, { method: "POST" });
+      assert.equal(wrongStart.status, 200);
+      assert.equal((await callback(fixture, fixture.authorize(wrongStart.body.authorizationUrl))).status, 400);
+      const ownStart = await send(fixture, startPath, { method: "POST", session: 4 });
+      assert.equal(ownStart.status, 200);
+      const ownQuery = fixture.authorize(ownStart.body.authorizationUrl);
+      assert.equal((await callback(fixture, ownQuery)).status, 400);
+      assert.equal(reads, 0);
+      const revoked = await callback(fixture, ownQuery, { session: 4 });
+      assert.equal(revoked.status, 400);
+      assert.doesNotMatch(JSON.stringify(revoked.body), /assets|fixture-page/);
+      assert.equal(reads, 2);
+      const audit = await owner.query("select transition from control.oauth_audit_events where request_id = $1",
+        [revoked.headers["x-request-id"]]);
+      assert.deepEqual(audit.rows.map(({ transition }) => transition), ["claimed"]);
+    });
 
     await fixtureTest.test("requires exact authorization parameters and issuer, then completes once", async (subtest) => {
       let exchanges = 0;

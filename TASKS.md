@@ -35,7 +35,9 @@
   - [ ] F06.4 Meta integration. Live credential persistence, connection activation and hosted evidence remain release gates. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
     - [x] F06.4-A Official Meta provider contract, permission mapping and disabled configuration verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-a-meta-provider-contract-and-approvals)
     - [x] F06.4-B Verify and review the restricted, fixture-only Meta OAuth adapter. [Reviewed checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-maintainer-review) · [Open live compatibility gate B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
-    - [ ] F06.4-C Scope gate pending reconciliation of fixture-only discovery with the persistence and activation handoff. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
+    - [x] F06.4-C Fixture-only Facebook Page and linked Instagram professional account discovery, asset validation and capability evaluation verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-c-fixture-discovery) · [Open live gate B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
+    - [ ] F06.4-D Fixture-only encrypted credential persistence and connection activation. [Persistence handoff](docs/F06.2-HANDOFF.md#f064-d-persistence-and-activation)
+    - [ ] F06.4-E Security review and full local acceptance. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

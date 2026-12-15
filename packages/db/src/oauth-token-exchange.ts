@@ -58,7 +58,9 @@ function parseGrant(body: string, policy: TokenPolicy): TokenGrant | null {
   return { accessToken: access_token, refreshToken: refresh_token, tokenType: "Bearer", expiresInSeconds: expires_in, scopes };
 }
 
-async function readGrant(response: Response, policy: TokenPolicy, signal: AbortSignal) {
+/** Shared byte and endpoint limits for in-process OAuth fixtures. */
+export async function readFixtureJson<T>(response: Response, endpoint: string, signal: AbortSignal,
+  parse: (body: string) => T): Promise<T | null> {
   const reader = response.body?.getReader();
   if (!reader) return null;
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -68,7 +70,7 @@ async function readGrant(response: Response, policy: TokenPolicy, signal: AbortS
   try {
     const declared = response.headers.get("content-length");
     if (signal.aborted || response.status !== 200 || response.redirected ||
-        (response.url && response.url !== policy.endpoint) || !acceptedJson.test(response.headers.get("content-type") ?? "") ||
+        (response.url && response.url !== endpoint) || !acceptedJson.test(response.headers.get("content-type") ?? "") ||
         (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxResponseBytes))) return null;
     while (true) {
       const chunk = await reader.read();
@@ -79,7 +81,7 @@ async function readGrant(response: Response, policy: TokenPolicy, signal: AbortS
       length += chunk.value.byteLength;
     }
     if (declared !== null && Number(declared) !== length) return null;
-    return parseGrant(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)), policy);
+    return parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
   } finally {
     signal.removeEventListener("abort", cancel);
     cancel();
@@ -88,9 +90,12 @@ async function readGrant(response: Response, policy: TokenPolicy, signal: AbortS
   }
 }
 
-async function exchangeGrant(policy: TokenPolicy, redirectUri: string, claim: OAuthClaim, code: string,
-  transport: OAuthTokenTransport, timeoutMs: number) {
-  const deadline = Math.min(claim.deadline, performance.now() + timeoutMs);
+type InspectFixtureGrant<T> = (grant: TokenGrant, scope: OAuthWorkspaceSession, signal: AbortSignal) => Promise<T | null>;
+
+async function exchangeGrant<T extends object>(policy: TokenPolicy, redirectUri: string, claim: OAuthClaim, code: string,
+  transport: OAuthTokenTransport, timeoutMs: number, scope: OAuthWorkspaceSession, inspect?: InspectFixtureGrant<T>) {
+  const started = performance.now();
+  const deadline = Math.min(claim.deadline, started + timeoutMs);
   if (!(deadline > performance.now())) return false;
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,9 +108,15 @@ async function exchangeGrant(policy: TokenPolicy, redirectUri: string, claim: OA
         code, code_verifier: claim.verifier, redirect_uri: redirectUri }).toString();
       const response = await transport({ url: policy.endpoint, method: "POST", redirect: "error", body, signal: abort.signal,
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" } });
-      return readGrant(response, policy, abort.signal);
+      const grant = await readFixtureJson(response, policy.endpoint, abort.signal, (body) => parseGrant(body, policy));
+      if (!grant || abort.signal.aborted || performance.now() >= deadline) return null;
+      if (!inspect) return true;
+      const result = await inspect(grant, scope, abort.signal);
+      const expiresAt = started + grant.expiresInSeconds * 1000;
+      return result && performance.now() < expiresAt ? { result, expiresAt } : null;
     };
-    return !!(await Promise.race([timeout, request()])) && performance.now() < deadline;
+    const result = await Promise.race([timeout, request()]);
+    return performance.now() < deadline ? result : null;
   } catch {
     return false;
   } finally {
@@ -131,8 +142,8 @@ export function createSyntheticCodeExchange(store: TransactionStore, binding: OA
 }
 
 /** Internal bounded exchange for test fixtures with pinned, non-resolving destinations. */
-export function createFixtureCodeExchange(store: TransactionStore, binding: OAuthProviderBinding,
-  policy: TokenPolicy, transport: OAuthTokenTransport, timeoutMs = maxTimeoutMs) {
+export function createFixtureCodeExchange<T extends object = never>(store: TransactionStore, binding: OAuthProviderBinding,
+  policy: TokenPolicy, transport: OAuthTokenTransport, timeoutMs = maxTimeoutMs, inspect?: InspectFixtureGrant<T>) {
   const { provider, issuer, redirectUri } = binding;
   const endpoint = URL.parse(policy.endpoint);
   if (process.env.NODE_ENV !== "test" || !endpoint || endpoint.protocol !== "https:" ||
@@ -140,7 +151,7 @@ export function createFixtureCodeExchange(store: TransactionStore, binding: OAut
       typeof transport !== "function" || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs) {
     throw failure("configuration");
   }
-  return async function exchange(scope: OAuthWorkspaceSession, callback: Callback): Promise<boolean> {
+  return async function exchange(scope: OAuthWorkspaceSession, callback: Callback): Promise<boolean | T> {
     const { code, state } = callback;
     if (process.env.NODE_ENV !== "test" || callback.provider !== provider || callback.issuer !== issuer ||
         callback.redirectUri !== redirectUri || typeof code !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return false;
@@ -148,9 +159,10 @@ export function createFixtureCodeExchange(store: TransactionStore, binding: OAut
       // Claim commits before verifier use. A lost commit acknowledgment never reaches transport.
       const claim = await store.claim(scope, { state, provider, issuer: callback.issuer, redirectUri });
       if (!claim) return false;
-      const accepted = await exchangeGrant(policy, redirectUri, claim, code, transport, timeoutMs);
+      const accepted = await exchangeGrant(policy, redirectUri, claim, code, transport, timeoutMs, scope, inspect);
       const finished = await store.finish(scope, claim.intentId, accepted ? "completed" : "failed");
-      return accepted && finished;
+      if (!finished || !accepted || process.env.NODE_ENV !== "test") return false;
+      return accepted === true || (performance.now() < accepted.expiresAt && accepted.result);
     } catch {
       return false;
     }

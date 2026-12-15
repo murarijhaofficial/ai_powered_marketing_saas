@@ -1,5 +1,13 @@
 # Decisions
 
+## D-030 · Sequence Meta discovery before fixture persistence
+
+- **Date** 2026-12-15
+- **Task** F06.4-C through F06.4-E
+- **Baseline** `f04/workspace-shell` at `a67d159390b42a1e2ff5d1b2c45ba5e86591ff87`
+
+The maintainer approves fixture-only discovery in F06.4-C, fixture-only encrypted credential persistence and activation in F06.4-D, and security review and full local acceptance in F06.4-E. Discovery uses the existing one-time claim and completion authorization, and returns only validated asset identities and capability evidence. Credential writes, ownership reservations and activation remain deferred to the reviewed persistence design. D-029, B-012, current Meta policy confirmation, app approvals, independent live security review and hosted release gates continue to apply. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
+
 ## D-029 · Allow only an isolated Meta OAuth fixture
 
 - **Date** 2026-12-15

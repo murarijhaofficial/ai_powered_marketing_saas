@@ -1,15 +1,25 @@
 # Progress
 
+## 2026-12-15 · F06.4-C fixture discovery
+
+- Implemented bounded, in-process Page and linked Instagram discovery in the Meta fixtures. Updated the shared test-only exchange and callback to release validated, token-free asset and capability results after control-primary completion authorization. Added focused PostgreSQL/HTTP coverage for workspace isolation, revocation during discovery, independent permission evidence, malformed and late responses, and replay.
+- Reused the reviewed F06.4-B **41/41** evidence and reran the affected paths. Focused lint, dependency build and API typecheck passed. Unit **7/7**, HTTP **6/6** and disposable loopback PostgreSQL **27/27** passed. Preserved all **22** migration hashes. [Checkpoint and fingerprints](F06.1-CHECKPOINT.md#2026-12-15--f064-c-fixture-discovery) · [B-011 recovery](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql)
+- Next action is maintainer review of the F06.4-C commit followed by the [F06.4-D persistence design review](docs/F06.2-HANDOFF.md#f064-d-persistence-and-activation). Full local acceptance is due in F06.4-E. B-012, current Meta policies, applicable app approvals, independent live security review and hosted release gates remain open. [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
+
+## 2026-12-15 · F06.4 scope amendment
+
+- The maintainer approved fixture discovery in C, fixture encrypted persistence and activation in D, and security review and full local acceptance in E. The [decision](DECISIONS.md#d-030--sequence-meta-discovery-before-fixture-persistence) and [handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff) preserve the deferred persistence design and release gates. The existing OAuth claim and completion boundary supports discovery without an architectural or security conflict.
+
 ## 2026-12-15 · F06.4-B maintainer review
 
 - Reviewed `da1c2d251966713004981b42628bd67cc00f3f4a` on `f04/workspace-shell` against `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30`. The fixture review passed without code changes. Reused **41/41** passing tests after matching all 14 source hashes and verified all **22** migration hashes. [Review evidence](F06.1-CHECKPOINT.md#2026-12-15--f064-b-maintainer-review)
-- F06.4-C is open at the scope gate. The current handoff assigns it persistence and activation, while the requested scope is fixture-only account discovery. The maintainer must reconcile the handoff and task scope before implementation. B-012, Meta policy confirmation, app approvals, independent live security review and hosted gates remain open. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff) · [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
+- At review, the earlier persistence handoff and requested discovery scope required maintainer reconciliation. The subsequent [scope amendment](#2026-12-15--f064-scope-amendment) resolved that gate. B-012, Meta policy confirmation, app approvals, independent live security review and hosted gates remained open. [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
 
 ## 2026-12-15 · F06.4-B restricted Meta OAuth fixture
 
 - Applied [D-029](DECISIONS.md#d-029--allow-only-an-isolated-meta-oauth-fixture) on `f04/workspace-shell` from `7f9a7cda7c8fa8cb16b6e9ff04cccdc23c28df30`. Added the in-process fixture and PostgreSQL/HTTP regressions, reused the common synthetic route and exchange boundaries, and added a fixture configuration denial case.
 - Focused lint, service dependency build and API typecheck passed. Unit **12/12**, HTTP integration **6/6** and loopback PostgreSQL **23/23** passed with no failures, skips, cancellations or todos. All **22** migration hashes match. The [checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-restricted-meta-oauth-fixture) records files, tested-source fingerprint and DEV-01 evidence. [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) required the known local process-inspection recovery.
-- Next action is maintainer review of the F06.4-B local revision before the separate F06.4-C persistence design review. B-012 remains open for live compatibility. Current Meta policy confirmation, app approvals, independent live security review and hosted gates remain open. Full acceptance remains due at F06.4-D. [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision) · [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) · [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness)
+- The next action at this checkpoint was maintainer review of F06.4-B. The subsequent scope amendment schedules persistence design review in F06.4-D and full acceptance in F06.4-E. B-012, current Meta policy confirmation, app approvals, independent live security review and hosted gates remain open. [B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision) · [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) · [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness)
 
 ## 2026-12-15 · F06.4-B OAuth compatibility review
 
@@ -20,7 +30,7 @@
 ## 2026-12-15 · F06.4-A Meta provider contract and approvals
 
 - Reviewed the F06.3 closure on `f04/workspace-shell` at `77a87b99eb6b56f62218ea29e6d3a2ae74b154fb`. Added disabled Meta registry metadata and permission mapping, inert API configuration and synthetic fixture tests. Official Meta references and release gates are recorded in the [Meta contract](docs/F06.2-HANDOFF.md#f064-a-meta-provider-contract).
-- DEV-01.1 focused lint, API and worker dependency build and API typecheck passed. Unit **24/24** and HTTP integration **6/6** passed with zero failures, skips, cancellations or todos. All 22 migration hashes match the baseline. Full milestone acceptance remains pending for F06.4-D. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-a-meta-provider-contract-and-approvals) for the fingerprint, files and evidence.
+- DEV-01.1 focused lint, API and worker dependency build and API typecheck passed. Unit **24/24** and HTTP integration **6/6** passed with zero failures, skips, cancellations or todos. All 22 migration hashes match the baseline. The scope amendment schedules full milestone acceptance in F06.4-E. See the [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-a-meta-provider-contract-and-approvals) for the fingerprint, files and evidence.
 - Next action is maintainer review of the F06.4-A local commit, then the [F06.4-B fixture-only implementation](docs/F06.2-HANDOFF.md#f064-b-implementation-handoff). App approvals, platform-policy confirmation, live security review and the hosted release gates remain open. [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) · [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness)
 
 ## 2026-12-15 · F06.3 final local acceptance

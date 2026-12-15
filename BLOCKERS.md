@@ -33,6 +33,8 @@ F06.3 final review reproduced `Get-ChildItem : Access is denied` in the restrict
 
 F06.4-B reproduced `Get-CimInstance : Access denied` (HRESULT `0x80041003`). The in-memory recovery retained PID and executable checks and verified the disposable loopback primary role and data directory through DEV-01 database health. Focused PostgreSQL tests passed, fast shutdown succeeded and the PID file was absent. B-011 is resolved for this run. [F06.4-B checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-restricted-meta-oauth-fixture)
 
+F06.4-C reproduced `Get-CimInstance : Access denied` (HRESULT `0x80041003`) before PostgreSQL verification. The in-memory recovery verified the disposable primary by PID, executable, role and data directory. The focused run and fast shutdown passed, and the PID file was absent. B-011 is resolved for this run. [F06.4-C checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-c-fixture-discovery)
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |

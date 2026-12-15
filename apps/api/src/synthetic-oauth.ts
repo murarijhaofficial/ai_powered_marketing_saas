@@ -69,7 +69,12 @@ type FixtureProfile = Readonly<{
 }>;
 
 /** Shared by local fixtures. The API only mounts the pinned synthetic profile. */
-export function createOAuthFixtureRouter(auth: AuthOptions, oauth: Omit<SyntheticOAuth, "registry">,
+type FixtureStore = SyntheticOAuth["store"];
+
+export function createOAuthFixtureRouter<T extends object = never>(auth: AuthOptions,
+  oauth: Omit<SyntheticOAuth, "registry" | "store"> & { store: Omit<FixtureStore, "exchange"> & {
+    exchange: (...args: Parameters<FixtureStore["exchange"]>) => Promise<boolean | T>;
+  } },
   profile: FixtureProfile): Router {
   if (process.env.NODE_ENV !== "test" || auth.config.NODE_ENV !== "test") {
     throw new Error("OAuth fixtures require test mode");
@@ -145,10 +150,11 @@ export function createOAuthFixtureRouter(auth: AuthOptions, oauth: Omit<Syntheti
       response.json({ status: "denied" });
       return;
     }
-    if (!await store.exchange(scope, { provider, issuer: params.get("iss")!, redirectUri, state, code: params.get("code")! })) {
+    const result = await store.exchange(scope, { provider, issuer: params.get("iss")!, redirectUri, state, code: params.get("code")! });
+    if (!result) {
       return error(response, 400, "INVALID_REQUEST", "OAuth authorization unavailable. Start a new authorization.");
     }
-    response.json({ status: "completed" });
+    response.json(result === true ? { status: "completed" } : { status: "completed", discovery: result });
   });
 
   router.post(cancelPath, browser, jsonBody, async (request, response) => {
