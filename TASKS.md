@@ -27,11 +27,12 @@
     - [x] F06.2-B Tenant-primary encrypted credential storage, scoped actor authorization, revision and expiry fences, migration and concurrency checks verified locally. See the [checkpoint](F06.1-CHECKPOINT.md).
     - [x] F06.2-C Actor-scoped key rotation, authenticated revision checks, atomic lifecycle cleanup and retirement prerequisites verified locally. See the [checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-c-credential-rotation-and-lifecycle).
     - [x] F06.2-D Maintainer review and full local acceptance passed, including the tenant schema gate, physical standby, migration integrity and the applicable CI dependency audit. See the [acceptance checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f062-final-local-acceptance).
-  - [ ] F06.3 Secure OAuth framework. [F06.3 handoff](docs/F06.2-HANDOFF.md#f063-secure-oauth-framework-handoff)
+  - [x] F06.3 Secure OAuth framework accepted locally for the synthetic provider. [Acceptance checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)
     - [x] F06.3-A Provider-neutral, session-bound OAuth intents and protected PKCE, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-a-oauth-transaction-state)
     - [x] F06.3-B Authenticated synthetic start and callback, verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-b-synthetic-oauth)
     - [x] F06.3-C Secure token exchange met focused local acceptance with source-matched synthetic callback and injected transport evidence. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-14--f063-c-secure-token-exchange)
-    - [ ] F06.3-D Security review recorded. Manual full acceptance and evidence review pending. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation) · [Commands](docs/F06.2-HANDOFF.md#f063-d-manual-acceptance)
+    - [x] F06.3-D Security review, full local acceptance, evidence attribution and pinned dependency audit verified. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)
+  - [ ] F06.4 Meta integration. Start with the provider contract and approval review. Live credential persistence, connection activation and hosted evidence remain release gates. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

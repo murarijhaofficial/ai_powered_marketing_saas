@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · F06.3 final local acceptance
+
+- Reviewed DEV-01.1 evidence for `f04/workspace-shell` at `75f485daa2997cf561c9c66370aaeeee0a602e8d`. The 14-path source fingerprint matches the security-review checkpoint, and the saved TAP includes the new revision's OAuth regressions. Unit **44/44**, integration **19/19**, PostgreSQL **66/66** and smoke **1/1** passed, for **130/130** with zero failures, skips, cancellations or todos. Lint, typecheck and production build passed. All 22 migration hashes matched baseline `530097f06726ae8f69fc22abada53aa52c11256e`. The physical standby streamed WAL and both servers stopped cleanly. [Acceptance evidence and attribution](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)
+- The CI dependency audit (`pnpm audit --audit-level high --fetch-retries=0`) ran with Node **24.23.0** and pnpm **11.7.0**, exited 0 and reported `No known vulnerabilities found`. The saved full run was reused. Closure updates `TASKS.md`, `PROGRESS.md`, `BLOCKERS.md`, `DECISIONS.md`, `F06.1-CHECKPOINT.md` and `docs/F06.2-HANDOFF.md`.
+- F06.3 is locally complete. The claim-to-dispatch race and the live persistence and activation review remain relevant for F06.4. Hosted release gates, including [B-002](BLOCKERS.md#b-002--hosted-f02-fixture-and-reader-verification) and [B-003](BLOCKERS.md#b-003--hosted-neon-recovery-readiness), remain open. Next action is maintainer review of the local closure commit, then scope [F06.4-A](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff) against the official Meta contract and approval requirements.
+
 ## 2026-12-15 · F06.3-D security review and acceptance preparation
 
 - Reviewed `f04/workspace-shell` at `530097f06726ae8f69fc22abada53aa52c11256e` against accepted F06.2. Corrected three stale control migration expectations and added focused OAuth regressions for revocation, late results, restore key rotation and redaction. All 22 normalized migration hashes match. The [compact checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation) records the source fingerprint, review boundaries, focused check results and [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) recovery.

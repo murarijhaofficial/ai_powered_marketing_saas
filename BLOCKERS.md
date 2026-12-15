@@ -18,6 +18,8 @@ F06.3-B reproduced the CIM restriction and used the same recovery with a fresh p
 
 F06.3-D could not read the shared fixture directory (`Get-ChildItem : Access to the path 'U:\marketing-saas-test-env' is denied`) and reproduced the CIM access denial. A fresh private fixture used pinned tools copied from the existing installation. The in-memory recovery retained the PID and executable checks, and DEV-01 database health verified the loopback primary and data directory. Fast shutdown succeeded after both runs and the PID file was absent. [F06.3-D checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-d-security-review-and-acceptance-preparation)
 
+F06.3 final review reproduced `Get-ChildItem : Access is denied` in the restricted shell. Read-only access in the approved shell recovered the named full-run evidence without changing fixture permissions. Both stop logs recorded success, both server logs recorded shutdown and both PID files were absent. B-011 remains resolved for local acceptance. Hosted fixture and reader verification and hosted recovery remain open under [B-002](#b-002--hosted-f02-fixture-and-reader-verification) and [B-003](#b-003--hosted-neon-recovery-readiness). [F06.3 final checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f063-final-local-acceptance)
+
 ## B-010 · Windows PowerShell full-run test summary decoding
 
 | Field | Detail |

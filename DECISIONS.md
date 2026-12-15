@@ -1,5 +1,12 @@
 # Decisions
 
+## D-027 · Reauthorize OAuth completion and require fresh authorization after uncertainty
+
+- **Date** 2026-12-15
+- **Task** F06.3-D
+
+Commit the one-time claim before dispatch. Revocation can commit in the gap between claim and dispatch, and a request already sent may have issued a grant upstream. Reauthorize on the control primary at completion. A committed claim stays spent even when the outcome is ambiguous. Ignore late grants after the deadline. Require a fresh authorization intent and code after uncertainty. Fence callbacks through pending-intent invalidation after a restore. Live persistence and connection activation require an independently reviewed ownership, revision and reconciliation design. [OAuth acceptance and release gates](docs/F06.2-HANDOFF.md#f063-local-acceptance-and-release-gates)
+
 ## D-026 · Exchange authorization codes only after a committed claim
 
 - **Date** 2026-12-14
