@@ -42,14 +42,20 @@ export function createMetaOAuthFixture({ auth, control, key, appId = "101", conf
   // The fixture's token is a fixed synthetic value. Keep only validated metadata in this cache.
   const evidence = new Map();
   const currentEvidence = () => createHash("sha256").update(JSON.stringify([requested, approved, granted,
-    discovery.assetGrants, discovery.pages, discovery.details])).digest("hex");
-  async function inspectActivation(grant, scope, signal, proof) {
-    const snapshot = currentEvidence();
+    discovery?.assetGrants, discovery?.pages, discovery?.details])).digest("hex");
+  const snapshot = currentEvidence();
+  const isCurrent = () => snapshot === currentEvidence();
+  async function inspectCurrentGrant(grant, scope, signal) {
+    if (!isCurrent()) return null;
     const result = await inspect(grant, scope, signal);
-    if (!result || grant.refreshToken !== undefined || snapshot !== currentEvidence()) return null;
+    return isCurrent() ? result : null;
+  }
+  async function inspectActivation(grant, scope, signal, proof) {
+    const result = await inspectCurrentGrant(grant, scope, signal);
+    if (!result || grant.refreshToken !== undefined) return null;
     const now = performance.now();
     return { ...proof, expiresAtMs: Math.min(proof.expiresAtMs, Date.now() + 30_000),
-      deadline: Math.min(proof.deadline, now + 30_000), result, scope, snapshot, scopes: [...grant.scopes] };
+      deadline: Math.min(proof.deadline, now + 30_000), result, scope, scopes: [...grant.scopes] };
   }
 
   async function select(scope, input) {
@@ -61,7 +67,6 @@ export function createMetaOAuthFixture({ auth, control, key, appId = "101", conf
         record.scope.workspaceId !== scope.workspaceId || record.deadline <= performance.now()) return null;
     const original = record.result.assets.find((asset) => asset.provider === input.provider && asset.id === input.assetId);
     if (!original) return null;
-    const isCurrent = () => record.snapshot === currentEvidence();
     try {
       if (!isCurrent()) return null;
       const rediscover = createFixtureDiscovery(discovery, new Set(requested), new Set(approved));
@@ -91,7 +96,7 @@ export function createMetaOAuthFixture({ auth, control, key, appId = "101", conf
     const proof = codes.get(code);
     codes.delete(code);
     const verifier = fields.get("code_verifier");
-    if (!proof || proof.expiresAt <= clock() || fields.size !== 5 ||
+    if (!proof || proof.expiresAt <= clock() || !isCurrent() || fields.size !== 5 ||
         fields.get("grant_type") !== "authorization_code" || fields.get("client_id") !== appId ||
         fields.get("redirect_uri") !== redirectUri || !challengePattern.test(verifier ?? "") ||
         createHash("sha256").update(verifier).digest("base64url") !== proof.challenge) {
@@ -102,11 +107,13 @@ export function createMetaOAuthFixture({ auth, control, key, appId = "101", conf
       requested: requestedPermissions, granted: grantedPermissions, approved: approvedPermissions,
     })) return new Response(null, { status: 403 });
     const response = await onExchange(request);
+    if (!isCurrent()) return new Response(null, { status: 403 });
     return response ?? Response.json({ access_token: "fixture-access", token_type: "Bearer", expires_in: 60,
       scope: [...grantedPermissions].join(" "), app_id: appId, account_id: "fixture-user" });
-  }, timeoutMs, activate ? inspectActivation : inspect);
+  }, timeoutMs, activate ? inspectActivation : inspect && inspectCurrentGrant);
   async function exchange(scope, callback) {
     const result = await exchangeFixture(scope, callback);
+    if (!isCurrent()) return false;
     if (!activate || !result || result === true) return result;
     const now = performance.now();
     for (const [id, entry] of evidence) {

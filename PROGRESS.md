@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-15 · F06.4-E security review and acceptance preparation
+
+- Reviewed F06.4-A through D on `f04/workspace-shell` at `13435061b710abebe7deca56fa0c9b94536649fe`. Fixed stale authorization evidence in the Meta test fixture and added PostgreSQL callback regressions. The [review checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-e-security-review-and-acceptance-preparation) records the source fingerprint, reviewed boundaries and restore constraints.
+- Focused lint, API and worker dependency build and PostgreSQL OAuth **35/35** passed. Reused unit **26/26**, HTTP **6/6**, API typecheck and PostgreSQL migration and lifecycle **22/22**. All **23** migration hashes match. [B-011](BLOCKERS.md#b-011--sandbox-process-inspection-for-disposable-postgresql) was resolved for the focused run and the primary stopped cleanly.
+- Run [manual full acceptance with the physical standby and pinned dependency audit](docs/F06.2-HANDOFF.md#f064-e-security-and-acceptance-handoff) at the review commit, then review the evidence before closing F06.4. B-012, operational redaction, Meta policy confirmation, app approvals, independent live security review, B-002 and B-003 stay open.
+
 ## 2026-12-15 · F06.4-D fixture persistence and activation
 
 - Reviewed the F06.4-C diff at `f8b40055d58addf1e8f47cf131904624f49ccc2f` and confirmed the saved F06.4-B and F06.4-C source fingerprints. F06.4-D rejects duplicate configured grants, changed or expired discovery evidence, unauthorized capabilities and selections outside the original OAuth session and workspace.

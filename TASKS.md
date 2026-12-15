@@ -37,7 +37,7 @@
     - [x] F06.4-B Verify and review the restricted, fixture-only Meta OAuth adapter. [Reviewed checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-b-maintainer-review) · [Open live compatibility gate B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
     - [x] F06.4-C Fixture-only Facebook Page and linked Instagram professional account discovery, asset validation and capability evaluation verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-c-fixture-discovery) · [Open live gate B-012](BLOCKERS.md#b-012--meta-web-oauth-compatibility-decision)
     - [x] F06.4-D Fixture-only encrypted credential persistence and connection activation verified locally. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-d-fixture-persistence-and-activation)
-    - [ ] F06.4-E Security review and full local acceptance. [Meta handoff](docs/F06.2-HANDOFF.md#f064-meta-integration-handoff)
+    - [ ] F06.4-E Focused security review and regression checks verified. Manual full local acceptance and evidence review pending. [Checkpoint](F06.1-CHECKPOINT.md#2026-12-15--f064-e-security-review-and-acceptance-preparation) · [Acceptance commands](docs/F06.2-HANDOFF.md#f064-e-security-and-acceptance-handoff)
 - [ ] F07 Content studio, AI gateway, media storage, post variants, approvals, calendar and publishing worker.
 - [ ] F08 CRM contacts, leads, pipeline, timeline, follow-ups, website forms and Meta lead reconciliation.
 - [ ] F09 Inbox and WhatsApp with consent and provider policy checks.

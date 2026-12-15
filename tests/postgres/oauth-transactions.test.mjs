@@ -583,6 +583,25 @@ test("OAuth intents on a restricted control primary", async (t) => {
       } }]);
     });
 
+    await fixtureTest.test("rejects discovery after fixture evidence changes before or during callback", async (subtest) => {
+      const approved = [...scopes];
+      const stale = await mount(subtest, { ...allPermissions, approved, discovery });
+      const staleCallback = stale.authorize(await start(stale));
+      approved.splice(approved.indexOf("instagram_basic"), 1);
+      assert.equal((await callback(stale, staleCallback)).status, 400);
+
+      const permissions = [...scopes];
+      const changing = await mount(subtest, { ...allPermissions, discovery: { ...discovery,
+        assetGrants: [{ ...discovery.assetGrants[0], permissions }],
+        onRead: () => { permissions.splice(permissions.indexOf("instagram_basic"), 1); },
+      } });
+      const query = changing.authorize(await start(changing));
+      const result = await callback(changing, query);
+      assert.equal(result.status, 400);
+      assert.doesNotMatch(JSON.stringify(result.body), /assets|fixture-page/);
+      assert.equal((await callback(changing, query)).status, 400);
+    });
+
     await fixtureTest.test("rejects malformed, untrusted and late discovery without partial results", async (subtest) => {
       const cases = [
         { pages: { data: [page, page] } },
